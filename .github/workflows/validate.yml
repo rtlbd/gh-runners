@@ -1,0 +1,25 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    # Deliberately GitHub-hosted: this repo must stay buildable when the
+    # self-hosted runners themselves are down.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose file
+        run: ORG_NAME=example ORG_PAT=dummy docker compose config --quiet
+
+      - name: Build runner image
+        run: ORG_NAME=example ORG_PAT=dummy docker compose build runner-1
+
+      - name: Shellcheck
+        run: shellcheck run.sh scripts/*.sh

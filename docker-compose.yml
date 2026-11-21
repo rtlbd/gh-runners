@@ -1,0 +1,91 @@
+# Ephemeral GitHub Actions runners with isolated Docker-in-Docker daemons.
+#
+# Each pair is one runner plus its own DinD sidecar:
+#   * the runner shares the sidecar's network namespace, so ports published by
+#     containers a job starts (e.g. localhost:3306) are reachable by the job
+#     and are never exposed on the host;
+#   * jobs talk to the sidecar's Docker daemon, never to the host's, so
+#     `docker system prune` and friends cannot affect other workloads.
+#
+# Runners are ephemeral: each takes exactly one job, exits, and is restarted
+# with a fresh registration.
+
+x-dind: &dind
+  image: docker:27-dind
+  restart: unless-stopped
+  privileged: true
+  environment:
+    DOCKER_TLS_CERTDIR: ""
+  healthcheck:
+    test: ["CMD", "docker", "info"]
+    interval: 5s
+    timeout: 5s
+    retries: 30
+  cpus: ${DIND_CPUS:-4}
+  mem_limit: ${DIND_MEMORY:-2g}
+
+x-runner: &runner
+  build: .
+  image: gh-runners:local
+  restart: unless-stopped
+  cpus: ${RUNNER_CPUS:-4}
+  mem_limit: ${RUNNER_MEMORY:-4g}
+
+x-runner-env: &runner-env
+  RUNNER_SCOPE: org
+  ORG_NAME: ${ORG_NAME:?ORG_NAME is not set (see .env.example)}
+  ACCESS_TOKEN: ${ORG_PAT:?ORG_PAT is not set (see .env.example)}
+  RUNNER_GROUP: ${RUNNER_GROUP:-docker-runners}
+  LABELS: ${RUNNER_LABEL:-docker-runner}
+  EPHEMERAL: "true"
+  RUNNER_WORKDIR: /tmp/runner-work
+  DOCKER_HOST: tcp://localhost:2375
+
+services:
+  dind-1:
+    <<: *dind
+    networks: [net1]
+    volumes:
+      - dind-1-data:/var/lib/docker
+      - work-1:/tmp/runner-work
+
+  runner-1:
+    <<: *runner
+    network_mode: "service:dind-1"
+    depends_on:
+      dind-1:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-1
+    volumes:
+      - work-1:/tmp/runner-work
+
+  dind-2:
+    <<: *dind
+    networks: [net2]
+    volumes:
+      - dind-2-data:/var/lib/docker
+      - work-2:/tmp/runner-work
+
+  runner-2:
+    <<: *runner
+    network_mode: "service:dind-2"
+    depends_on:
+      dind-2:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-2
+    volumes:
+      - work-2:/tmp/runner-work
+
+networks:
+  net1: {}
+  net2: {}
+
+volumes:
+  dind-1-data: {}
+  dind-2-data: {}
+  work-1: {}
+  work-2: {}

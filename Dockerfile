@@ -1,0 +1,25 @@
+# Self-hosted GitHub Actions runner image on a Linux host.
+#
+# Base: myoung34/github-runner (registers itself, supports EPHEMERAL mode).
+# On top we add the tools that GitHub-hosted ubuntu images ship but the
+# base image does not (mysql client, dig/kdig, build tools, docker plugins ...).
+ARG BASE_TAG=ubuntu-noble
+FROM myoung34/github-runner:${BASE_TAG}
+
+USER root
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential pkg-config libssl-dev \
+      ca-certificates curl git jq unzip zip openssl sudo \
+      mariadb-client \
+      dnsutils knot-dnsutils \
+      python3 python3-pip \
+ && rm -rf /var/lib/apt/lists/*
+
+# Docker CLI + compose + buildx. The daemon is NOT here: jobs talk to the
+# per-runner DinD sidecar via DOCKER_HOST (see docker-compose.yml).
+COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
+
+RUN docker --version && docker compose version && docker buildx version
