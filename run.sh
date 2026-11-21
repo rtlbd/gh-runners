@@ -41,6 +41,23 @@ preflight() {
     404) die "organization '${ORG_NAME}' not found, or the token cannot see it." ;;
     *) echo "warning: could not verify token (HTTP ${code:-n/a}); continuing" >&2 ;;
   esac
+
+  # Reading groups only needs read access; registering a runner needs write.
+  # Request a registration token (valid ~1h, discarded here) to test exactly that.
+  code="$(curl -sS -o "$body" -w '%{http_code}' -X POST \
+    -H "Authorization: Bearer ${ORG_PAT}" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/orgs/${ORG_NAME}/actions/runners/registration-token" || true)"
+  if [[ "$code" != "201" ]]; then
+    local msg
+    msg="$(sed -n 's/.*"message": *"\([^"]*\)".*/\1/p' "$body" | head -n1)"
+    die "token cannot register runners (HTTP ${code:-n/a}${msg:+: $msg}).
+  Check that the token:
+    - has resource owner '${ORG_NAME}' (not your personal account),
+    - has organization permission 'Self-hosted runners: Read and write',
+    - was approved by an org owner if the org requires approval for fine-grained tokens,
+    - belongs to a user who is an owner of '${ORG_NAME}'.
+  Then update ORG_PAT in .env and run ./run.sh again."
+  fi
 }
 
 wait_ready() {
