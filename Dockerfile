@@ -11,7 +11,7 @@ USER root
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential pkg-config libssl-dev \
-      ca-certificates curl git jq unzip zip openssl sudo \
+      ca-certificates curl git jq unzip zip openssl sudo procps iproute2 \
       mariadb-client \
       dnsutils knot-dnsutils \
       python3 python3-pip \
