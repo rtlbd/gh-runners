@@ -64,8 +64,9 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 
 | Command | Description |
 |---|---|
-| `./run.sh` | Configure (first run), build and start |
-| `./run.sh status` | Show container state |
+| `./run.sh` | Configure (first run), build and start (`RUNNERS` pairs, default 2) |
+| `./run.sh scale N` | Run **N runners at the same time** (1-5); remembered in `.env` |
+| `./run.sh status` | Show the configured runner count and container state |
 | `./run.sh logs` | Follow logs |
 | `./run.sh update` | Pull newer base images, rebuild, restart |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
@@ -86,17 +87,27 @@ Set in `.env` (see `.env.example`):
 | `ORG_PAT` | — (required) | Access token used to register runners |
 | `RUNNER_GROUP` | `docker-runners` | Runner group to join |
 | `RUNNER_LABEL` | `docker-runner` | Additional runner label |
-| `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / `4g` | Limits per runner container |
-| `DIND_CPUS` / `DIND_MEMORY` | `4` / `2g` | Limits per DinD daemon |
+| `RUNNERS` | `2` | Runners working at the same time (1-5), set by `./run.sh scale N` |
+| `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / auto | Limits per runner container |
+| `DIND_CPUS` / `DIND_MEMORY` | `4` / auto | Limits per DinD daemon |
 
-To change the number of runners, add or remove a `dind-N` / `runner-N` pair (plus its volumes and network) in `docker-compose.yml`.
+## Scaling
+
+```bash
+./run.sh scale 3      # 3 jobs at the same time
+./run.sh scale 5      # up to 5
+```
+
+Each runner takes one job at a time, so `N` runners = `N` concurrent jobs; the rest queue. `scale` starts the missing pairs, removes the surplus ones (their caches stay in Docker volumes) and waits until all runners are online.
+
+**Memory is shared.** Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` gives the pairs 85% of the host RAM, split between them (60% runner, 40% DinD), so a busy stack cannot starve other workloads on the machine. More runners therefore means less memory per job: on an 11 GB host, 2 runners get about 3 GB + 2 GB each, 5 runners only about 1.2 GB + 0.8 GB, which is enough for linting and small test suites but not for full compose stacks, `go test -race` or QEMU image builds. The script warns when the share per runner falls below 2 GB.
 
 ## Security considerations
 
 - **Never use these runners for public repositories.** Pull requests from forks would execute untrusted code on your host. Keep the runner group restricted to private repositories and leave *Allow public repositories* disabled.
 - DinD containers run with `privileged: true`. They are isolated from the host's Docker daemon, but this is not a hard security boundary; run the stack on a dedicated host or VM if the machine holds sensitive data.
 - The token only registers runners. Keep `.env` private and rotate the token if it is ever exposed.
-- Workflows in this repository run on GitHub-hosted runners only.
+- This repository is public, so its own workflow runs on the self-hosted runners **only for pushes** (made by people with write access), and only when `RUNS_ON` is shared with it. Pull requests always run on GitHub-hosted runners. Because the runner group must allow public repositories for this, also set *Require approval for all outside collaborators* under Actions settings, and never point other workflows triggered by pull requests at these runners.
 
 ## Troubleshooting
 

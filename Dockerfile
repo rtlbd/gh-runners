@@ -14,7 +14,7 @@ RUN apt-get update \
       ca-certificates curl git jq unzip zip openssl sudo procps iproute2 \
       mariadb-client \
       dnsutils knot-dnsutils \
-      python3 python3-pip yamllint golang-go \
+      python3 python3-pip yamllint golang-go shellcheck \
  && rm -rf /var/lib/apt/lists/*
 
 # Docker CLI + compose + buildx. The daemon is NOT here: jobs talk to the
