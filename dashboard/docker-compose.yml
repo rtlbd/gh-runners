@@ -27,5 +27,21 @@ services:
       # Read-only, only to report free space on the Docker filesystem.
       - /var/lib/docker/tmp:/hostfs:ro
 
+  # Optional HTTPS front end. Started by ./run.sh dashboard only when dashboard/certs/ holds
+  # fullchain.pem and privkey.pem (compose profile "https").
+  proxy:
+    image: nginx:1.31.9-alpine3.24
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      - dashboard
+    ports:
+      # Local only by default. For direct public HTTPS set PROXY_BIND=0.0.0.0 and PROXY_PORT=443;
+      # behind a tunnel (frp ...) point the tunnel at the local port.
+      - "${PROXY_BIND:-127.0.0.1}:${PROXY_PORT:-8443}:443"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+
 volumes:
   dashboard-data: {}

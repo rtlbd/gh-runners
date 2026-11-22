@@ -2,3 +2,5 @@
 cleanup.log
 dashboard/data/
 dashboard/dashboard
+dashboard/certs/*
+!dashboard/certs/.gitkeep
