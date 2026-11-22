@@ -119,6 +119,8 @@ A mobile-friendly web dashboard (Go + SQLite, single container) for the whole st
 
 It listens on `http://127.0.0.1:8090` by default. Set `DASHBOARD_BIND=0.0.0.0` (and optionally `DASHBOARD_PORT`) in `.env` to reach it from your LAN, then run `./run.sh dashboard` again.
 
+**HTTPS.** Put your certificate in `dashboard/certs/` as `fullchain.pem` and `privkey.pem` (the folder is git-ignored apart from a `.gitkeep`, so keys are never committed), then run `./run.sh dashboard` again. An nginx container (`nginx:1.31.9-alpine3.24`) now serves `https://127.0.0.1:8443` and forwards to the dashboard. Set `PROXY_BIND=0.0.0.0` and `PROXY_PORT=443` in `.env` to publish it directly, or point a tunnel at the local port. Set `TRUST_PROXY=1` so the sign-in lock-out sees the real client address. Without certificate files the HTTPS container is simply not started. After renewing a certificate, run `docker compose -f dashboard/docker-compose.yml restart proxy`.
+
 **Minutes need a token that can read Actions data.** Either add the repository permission *Actions: Read-only* to `ORG_PAT`, or put a separate fine-grained token in `USAGE_TOKEN`. Days and months are calendar days in `TZ` (for example `TZ=Asia/Dhaka`). Without such a token everything else works and the usage page explains what is missing.
 
 **Security:** the dashboard mounts the Docker socket to manage the runners, so a dashboard login is effectively root on this host. Use a strong password, keep it bound to localhost or a trusted network, and if you publish it (for example through a tunnel) only do so behind HTTPS. When a reverse proxy sets `X-Forwarded-For`, set `TRUST_PROXY=1` so the lock-out counts the real client address.

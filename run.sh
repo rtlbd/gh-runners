@@ -163,9 +163,13 @@ dashboard_cmd() {
   # Project name docker compose gives the runners (derived from this directory's name).
   RUNNERS_PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
   export RUNNERS_PROJECT
+  # HTTPS front end (nginx) starts only when a certificate is in dashboard/certs/.
+  local https=0
+  [[ -s dashboard/certs/fullchain.pem && -s dashboard/certs/privkey.pem ]] && https=1
+  if [[ "${1:-up}" != "up" || "$https" == 1 ]]; then export COMPOSE_PROFILES=https; fi
   case "${1:-up}" in
     up)
-      dash up -d --build
+      dash up -d --build --remove-orphans
       echo "Waiting for the dashboard..."
       for _ in $(seq 1 30); do
         dash exec -T dashboard /app/dashboard version >/dev/null 2>&1 && break
@@ -175,7 +179,12 @@ dashboard_cmd() {
         echo "Create the dashboard login:"
         dashboard_passwd
       fi
-      echo "Dashboard: http://${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8090}" ;;
+      echo "Dashboard: http://${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8090}"
+      if [[ "$https" == 1 ]]; then
+        echo "HTTPS:     https://${PROXY_BIND:-127.0.0.1}:${PROXY_PORT:-8443}  (certificate from dashboard/certs/)"
+      else
+        echo "HTTPS:     off (put fullchain.pem and privkey.pem in dashboard/certs/ and run this again)"
+      fi ;;
     passwd) dashboard_passwd "${2:-}" ;;
     status) dash ps ;;
     logs)   dash logs -f --tail=100 ;;
