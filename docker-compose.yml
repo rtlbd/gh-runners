@@ -31,6 +31,9 @@ x-runner: &runner
   cpus: ${RUNNER_CPUS:-4}
   mem_limit: ${RUNNER_MEMORY:-4g}
 
+# The work directory is shared between each runner and its DinD daemon at the SAME path
+# (job containers bind-mount it from the daemon's side). Keep it out of /tmp: the DinD
+# container mounts a tmpfs on /tmp, which would hide the shared volume.
 x-runner-env: &runner-env
   RUNNER_SCOPE: org
   ORG_NAME: ${ORG_NAME:?ORG_NAME is not set (see .env.example)}
@@ -38,7 +41,7 @@ x-runner-env: &runner-env
   RUNNER_GROUP: ${RUNNER_GROUP:-docker-runners}
   LABELS: ${RUNNER_LABEL:-docker-runner}
   EPHEMERAL: "true"
-  RUNNER_WORKDIR: /tmp/runner-work
+  RUNNER_WORKDIR: /runner-work
   DOCKER_HOST: tcp://localhost:2375
 
 services:
@@ -47,7 +50,7 @@ services:
     networks: [net1]
     volumes:
       - dind-1-data:/var/lib/docker
-      - work-1:/tmp/runner-work
+      - work-1:/runner-work
 
   runner-1:
     <<: *runner
@@ -59,14 +62,14 @@ services:
       <<: *runner-env
       RUNNER_NAME: runner-1
     volumes:
-      - work-1:/tmp/runner-work
+      - work-1:/runner-work
 
   dind-2:
     <<: *dind
     networks: [net2]
     volumes:
       - dind-2-data:/var/lib/docker
-      - work-2:/tmp/runner-work
+      - work-2:/runner-work
 
   runner-2:
     <<: *runner
@@ -78,7 +81,7 @@ services:
       <<: *runner-env
       RUNNER_NAME: runner-2
     volumes:
-      - work-2:/tmp/runner-work
+      - work-2:/runner-work
 
 networks:
   net1: {}
