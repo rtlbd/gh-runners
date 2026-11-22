@@ -43,9 +43,11 @@ set_env() {
 valid_count() { [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] && (( $1 >= 1 && $1 <= MAX_RUNNERS )); }
 
 load_env() {
+  set -a
   # .env is created at runtime and is not in the repository, so shellcheck cannot follow it.
   # shellcheck source=/dev/null
-  set -a; . ./.env; set +a
+  . ./.env
+  set +a
   RUNNERS="${RUNNERS:-$DEFAULT_RUNNERS}"
   valid_count "$RUNNERS" || die "RUNNERS must be a number from 1 to ${MAX_RUNNERS} (got '${RUNNERS}')"
 }
