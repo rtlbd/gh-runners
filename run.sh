@@ -7,6 +7,8 @@
 #   ./run.sh logs         follow runner logs
 #   ./run.sh update       pull latest base images, rebuild, restart
 #   ./run.sh down         stop and remove containers (volumes are kept)
+#   ./run.sh cleanup      free disk space used by the DinD caches now
+#   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
 set -euo pipefail
@@ -110,6 +112,37 @@ preflight() {
 wanted_services() { local i; for (( i = 1; i <= $1; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
 surplus_services() { local i; for (( i = $1 + 1; i <= MAX_RUNNERS; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
 
+CRON_TAG="# gh-runners-cleanup"
+
+cron_manage() {
+  command -v crontab >/dev/null 2>&1 || die "crontab not found (install the 'cron' package)"
+  local current action="${1:-status}"
+  current="$(crontab -l 2>/dev/null || true)"
+  case "$action" in
+    install)
+      { printf '%s\n' "$current" | grep -v "$CRON_TAG" || true
+        echo "17 4 * * * cd '$PWD' && ./scripts/cleanup.sh >> '$PWD/cleanup.log' 2>&1 $CRON_TAG"
+      } | crontab -
+      echo "Installed: daily cleanup at 04:17 (log: $PWD/cleanup.log)" ;;
+    remove)
+      { printf '%s\n' "$current" | grep -v "$CRON_TAG" || true; } | crontab -
+      echo "Removed the daily cleanup job" ;;
+    status)
+      if printf '%s\n' "$current" | grep -q "$CRON_TAG"; then
+        echo "Daily cleanup is installed:"; printf '%s\n' "$current" | grep "$CRON_TAG"
+      else
+        echo "Daily cleanup is not installed (run: ./run.sh cron install)"
+      fi ;;
+    *) die "usage: $0 cron [install|remove|status]" ;;
+  esac
+}
+
+cron_hint() {
+  command -v crontab >/dev/null 2>&1 || return 0
+  crontab -l 2>/dev/null | grep -q "$CRON_TAG" \
+    || echo "Tip: run './run.sh cron install' to clean the build caches daily, otherwise the disk fills up."
+}
+
 wait_ready() {
   local n="$1" runners="" i
   for (( i = 1; i <= n; i++ )); do runners+="runner-$i "; done
@@ -138,6 +171,7 @@ start() {
     docker compose rm -sf $surplus >/dev/null 2>&1 || true
   fi
   wait_ready "$n"
+  cron_hint
 }
 
 case "${1:-up}" in
@@ -152,5 +186,7 @@ case "${1:-up}" in
     docker compose ps ;;
   logs)   docker compose logs -f --tail=100 ;;
   down)   docker compose down ;;
-  *)      die "usage: $0 [up|scale N|update|status|logs|down]" ;;
+  cleanup) exec ./scripts/cleanup.sh ;;
+  cron)   cron_manage "${2:-status}" ;;
+  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron]" ;;
 esac

@@ -70,12 +70,19 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh logs` | Follow logs |
 | `./run.sh update` | Pull newer base images, rebuild, restart |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
+| `./run.sh cleanup` | Free disk space used by the DinD build caches now |
+| `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
 
-Optional maintenance — weekly pruning of the DinD caches (affects only the sidecars):
+### Disk cleanup
 
-```cron
-0 3 * * 0  /path/to/gh-runners/scripts/cleanup.sh >> /var/log/gh-runners-cleanup.log 2>&1
+The DinD daemons keep image and build caches between jobs, which makes builds fast but fills the disk quickly (tens of GB per day on a busy day). Turn on the daily cleanup once:
+
+```bash
+./run.sh cron install      # daily at 04:17, log in cleanup.log
+./run.sh cron status
 ```
+
+`scripts/cleanup.sh` only prunes the sidecars' private Docker daemons, never the host's. It removes everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, including unused volumes), so it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
 
 ## Configuration
 
