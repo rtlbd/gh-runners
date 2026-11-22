@@ -10,6 +10,7 @@
 #   ./run.sh cleanup      free disk space used by the DinD caches now
 #   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
 #   ./run.sh usage [--days N] [--repos a,b] [--all]   how long the runners worked, per job
+#   ./run.sh dashboard [up|passwd [USER]|status|logs|down]   web dashboard (see README)
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
 set -euo pipefail
@@ -144,6 +145,45 @@ cron_hint() {
     || echo "Tip: run './run.sh cron install' to clean the build caches daily, otherwise the disk fills up."
 }
 
+# The dashboard is its own compose project (dashboard/docker-compose.yml).
+dash() { docker compose --env-file .env -f dashboard/docker-compose.yml "$@"; }
+
+dashboard_passwd() {
+  local user="${1:-}" pw pw2
+  if [[ -z "$user" ]]; then read -r -p "Username [admin]: " user; fi
+  user="${user:-admin}"
+  read -r -s -p "Password for ${user} (min 8 characters): " pw; echo
+  read -r -s -p "Repeat password: " pw2; echo
+  [[ "$pw" == "$pw2" ]] || die "passwords do not match"
+  printf '%s\n' "$pw" | dash exec -T dashboard /app/dashboard user set "$user"
+}
+
+dashboard_cmd() {
+  configure; load_env
+  # Project name docker compose gives the runners (derived from this directory's name).
+  RUNNERS_PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}"
+  export RUNNERS_PROJECT
+  case "${1:-up}" in
+    up)
+      dash up -d --build
+      echo "Waiting for the dashboard..."
+      for _ in $(seq 1 30); do
+        dash exec -T dashboard /app/dashboard version >/dev/null 2>&1 && break
+        sleep 1
+      done
+      if [[ "$(dash exec -T dashboard /app/dashboard user count 2>/dev/null | tr -d '\r')" == "0" ]]; then
+        echo "Create the dashboard login:"
+        dashboard_passwd
+      fi
+      echo "Dashboard: http://${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8090}" ;;
+    passwd) dashboard_passwd "${2:-}" ;;
+    status) dash ps ;;
+    logs)   dash logs -f --tail=100 ;;
+    down)   dash down ;;
+    *)      die "usage: $0 dashboard [up|passwd [USER]|status|logs|down]" ;;
+  esac
+}
+
 wait_ready() {
   local n="$1" runners="" i
   for (( i = 1; i <= n; i++ )); do runners+="runner-$i "; done
@@ -188,11 +228,12 @@ case "${1:-up}" in
   logs)   docker compose logs -f --tail=100 ;;
   down)   docker compose down ;;
   cleanup) exec ./scripts/cleanup.sh ;;
+  dashboard) shift; dashboard_cmd "$@" ;;
   cron)   cron_manage "${2:-status}" ;;
   usage)
     [[ -f .env ]] || die "no .env yet; run ./run.sh first"
     command -v python3 >/dev/null 2>&1 || die "python3 is required for the usage report"
     load_env; shift
     exec python3 scripts/usage.py "$@" ;;
-  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron|usage]" ;;
+  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron|usage|dashboard]" ;;
 esac

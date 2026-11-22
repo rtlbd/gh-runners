@@ -1,0 +1,31 @@
+# Web dashboard for the runner stack. Start it with:  ./run.sh dashboard
+# It is a separate compose project, so `./run.sh down` and scaling never stop the dashboard.
+name: gh-runners-dashboard
+
+services:
+  dashboard:
+    build: .
+    image: gh-runners-dashboard:local
+    restart: unless-stopped
+    env_file: ../.env            # ORG_NAME, ORG_PAT, USAGE_TOKEN, TZ, USAGE_* ...
+    environment:
+      RUNNERS_DIR: /opt/gh-runners
+      RUNNERS_PROJECT: ${RUNNERS_PROJECT:-gh-runners}
+      DATA_DIR: /data
+      HOSTFS: /hostfs
+      LISTEN: ":8090"
+    ports:
+      # Local only by default. Set DASHBOARD_BIND=0.0.0.0 in .env to reach it from the LAN.
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8090}:8090"
+    volumes:
+      # Controls the runner containers: anyone who can sign in can start, stop and scale them.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The gh-runners checkout: run.sh, docker-compose.yml and .env (scale writes RUNNERS=N).
+      - ..:/opt/gh-runners
+      # SQLite database: users, sessions, job minutes, activity log.
+      - dashboard-data:/data
+      # Read-only, only to report free space on the Docker filesystem.
+      - /var/lib/docker/tmp:/hostfs:ro
+
+volumes:
+  dashboard-data: {}
