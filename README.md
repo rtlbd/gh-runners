@@ -70,6 +70,7 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh logs` | Follow logs |
 | `./run.sh update` | Pull newer base images, rebuild, restart |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
+| `./run.sh dashboard` | Start the web dashboard (see *Dashboard*); also `passwd`, `status`, `logs`, `down` |
 | `./run.sh usage` | How long the runners worked, per job, repository and runner (see *Usage report*) |
 | `./run.sh cleanup` | Free disk space used by the DinD build caches now |
 | `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
@@ -98,6 +99,29 @@ Set in `.env` (see `.env.example`):
 | `RUNNERS` | `2` | Runners working at the same time (1-5), set by `./run.sh scale N` |
 | `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / auto | Limits per runner container |
 | `DIND_CPUS` / `DIND_MEMORY` | `4` / auto | Limits per DinD daemon |
+
+## Dashboard
+
+A mobile-friendly web dashboard (Go + SQLite, single container) for the whole stack:
+
+- **Runners at a glance:** how many exist, run, are busy, idle or stopped, which job each one is running and for how long, its GitHub status and labels, CPU and memory of every runner and Docker daemon, uptime and restarts.
+- **Control:** start, stop, restart or re-register a runner; **scale** to 1-5 with live output; run disk cleanup or rebuild & update. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
+- **Live logs** of any runner or Docker daemon, with filter, pause, timestamps, wrap and download.
+- **Minutes:** job time per repository for today, yesterday, this and last month, any range and all time, a daily chart and a monthly chart stacked by repository, the slowest jobs, minutes per runner, recent jobs with links, CSV export. Jobs are copied from GitHub into SQLite, so history outlives GitHub's own retention.
+- **Server:** CPU load, memory and disk of the host.
+- **Sign in** with username and password (PBKDF2 hashes, HttpOnly SameSite cookies, CSRF protection, lock-out after repeated failures), password change, dark and light theme.
+
+```bash
+./run.sh dashboard            # build and start; asks for the first login
+./run.sh dashboard passwd     # add a user or change a password
+./run.sh dashboard logs | status | down
+```
+
+It listens on `http://127.0.0.1:8090` by default. Set `DASHBOARD_BIND=0.0.0.0` (and optionally `DASHBOARD_PORT`) in `.env` to reach it from your LAN, then run `./run.sh dashboard` again.
+
+**Minutes need a token that can read Actions data.** Either add the repository permission *Actions: Read-only* to `ORG_PAT`, or put a separate fine-grained token in `USAGE_TOKEN`. Days and months are calendar days in `TZ` (for example `TZ=Asia/Dhaka`). Without such a token everything else works and the usage page explains what is missing.
+
+**Security:** the dashboard mounts the Docker socket to manage the runners, so a dashboard login is effectively root on this host. Use a strong password, keep it bound to localhost or a trusted network, and if you publish it (for example through a tunnel) only do so behind HTTPS. When a reverse proxy sets `X-Forwarded-For`, set `TRUST_PROXY=1` so the lock-out counts the real client address.
 
 ## Usage report
 

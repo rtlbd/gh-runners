@@ -17,8 +17,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate compose file
-        run: ORG_NAME=example ORG_PAT=dummy docker compose config --quiet
+      - name: Validate compose files
+        run: |
+          ORG_NAME=example ORG_PAT=dummy docker compose config --quiet
+          touch .env && docker compose --env-file .env -f dashboard/docker-compose.yml config --quiet
 
       - name: Build runner image
         run: ORG_NAME=example ORG_PAT=dummy docker compose build runner-1
@@ -27,3 +29,32 @@ jobs:
         run: |
           command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
           shellcheck run.sh scripts/*.sh
+
+  dashboard:
+    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: dashboard/go.mod
+          cache-dependency-path: dashboard/go.sum
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check web assets
+        run: node --check web/app.js
+
+      - name: Build dashboard image
+        run: docker build -t gh-runners-dashboard:ci .
+

@@ -1,2 +1,4 @@
 .env
 cleanup.log
+dashboard/data/
+dashboard/dashboard
