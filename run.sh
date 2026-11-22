@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
 # Single entry point for the runner stack.
 #
-#   ./run.sh            configure (first run), build and start
-#   ./run.sh status     show containers and runner state
-#   ./run.sh logs       follow runner logs
-#   ./run.sh update     pull latest base images, rebuild, restart
-#   ./run.sh down       stop and remove containers (volumes are kept)
+#   ./run.sh              configure (first run), build and start (RUNNERS pairs, default 2)
+#   ./run.sh scale N      run N runners at the same time (1-5) and remember N in .env
+#   ./run.sh status       show containers and the configured runner count
+#   ./run.sh logs         follow runner logs
+#   ./run.sh update       pull latest base images, rebuild, restart
+#   ./run.sh down         stop and remove containers (volumes are kept)
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
 set -euo pipefail
 cd "$(dirname "$0")"
+
+MAX_RUNNERS=5
+DEFAULT_RUNNERS=2
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -26,9 +30,51 @@ configure() {
   echo "Wrote .env (mode 600)"
 }
 
+# Persist KEY=VALUE in .env (replace an existing line, otherwise append).
+set_env() {
+  local key="$1" val="$2"
+  if grep -q "^${key}=" .env; then
+    sed -i "s|^${key}=.*|${key}=${val}|" .env
+  else
+    printf '%s=%s\n' "$key" "$val" >> .env
+  fi
+}
+
+valid_count() { [[ "${1:-}" =~ ^[1-9][0-9]*$ ]] && (( $1 >= 1 && $1 <= MAX_RUNNERS )); }
+
+load_env() {
+  set -a
+  # .env is created at runtime and is not in the repository, so shellcheck cannot follow it.
+  # shellcheck source=/dev/null
+  . ./.env
+  set +a
+  RUNNERS="${RUNNERS:-$DEFAULT_RUNNERS}"
+  valid_count "$RUNNERS" || die "RUNNERS must be a number from 1 to ${MAX_RUNNERS} (got '${RUNNERS}')"
+}
+
+# Split ~85% of the host memory between the runner pairs, so that all pairs hitting their
+# limit together still leave room for the other workloads on the machine. Values set in
+# .env (RUNNER_MEMORY / DIND_MEMORY) win.
+calc_limits() {
+  local n="$1" total_mb per rmem dmem
+  total_mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+  if (( total_mb > 0 )); then
+    per=$(( total_mb * 85 / 100 / n ))
+    rmem=$(( per * 60 / 100 )); dmem=$(( per - rmem ))
+    (( rmem > 6144 )) && rmem=6144
+    (( dmem > 4096 )) && dmem=4096
+    export RUNNER_MEMORY="${RUNNER_MEMORY:-${rmem}m}"
+    export DIND_MEMORY="${DIND_MEMORY:-${dmem}m}"
+    echo "Limits per pair: runner ${RUNNER_MEMORY}, DinD ${DIND_MEMORY} (host has ${total_mb}MB, ${n} pair(s))"
+    if (( rmem < 2048 )) && [[ -z "${RUNNER_MEMORY_SET_BY_USER:-}" ]]; then
+      echo "warning: only ~${rmem}MB per runner; heavy jobs (full compose stacks, Go -race, QEMU builds)" >&2
+      echo "         may be OOM-killed. Use fewer runners or set RUNNER_MEMORY/DIND_MEMORY in .env." >&2
+    fi
+  fi
+}
+
 preflight() {
   command -v curl >/dev/null 2>&1 || return 0
-  set -a; . ./.env; set +a
   local group="${RUNNER_GROUP:-docker-runners}" body code
   body="$(mktemp)"; trap 'rm -f "$body"' RETURN
   code="$(curl -sS -o "$body" -w '%{http_code}' \
@@ -60,22 +106,51 @@ preflight() {
   fi
 }
 
+# Service names of the first N pairs, and of the pairs above N.
+wanted_services() { local i; for (( i = 1; i <= $1; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
+surplus_services() { local i; for (( i = $1 + 1; i <= MAX_RUNNERS; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
+
 wait_ready() {
-  echo "Waiting for runners to connect..."
-  for _ in $(seq 1 45); do
-    if [[ "$(docker compose logs runner-1 runner-2 2>&1 | grep -c 'Listening for Jobs')" -ge 2 ]]; then
-      echo "All runners are online."; return 0
+  local n="$1" runners="" i
+  for (( i = 1; i <= n; i++ )); do runners+="runner-$i "; done
+  echo "Waiting for ${n} runner(s) to connect..."
+  for _ in $(seq 1 60); do
+    # shellcheck disable=SC2086
+    if [[ "$(docker compose logs $runners 2>&1 | grep -c 'Listening for Jobs')" -ge "$n" ]]; then
+      echo "All ${n} runner(s) are online."; return 0
     fi
     sleep 2
   done
-  echo "Runners not online yet; check './run.sh logs'." >&2
+  echo "Runners not all online yet; check './run.sh logs'." >&2
+}
+
+start() {
+  local mode="$1" n="$RUNNERS"
+  [[ -n "${RUNNER_MEMORY:-}" ]] && export RUNNER_MEMORY_SET_BY_USER=1
+  calc_limits "$n"
+  local surplus
+  surplus="$(surplus_services "$n")"
+  if [[ "$mode" == "update" ]]; then docker compose build --pull; fi
+  # shellcheck disable=SC2046
+  docker compose up -d --build --remove-orphans $(wanted_services "$n")
+  if [[ -n "${surplus// /}" ]]; then
+    # shellcheck disable=SC2086
+    docker compose rm -sf $surplus >/dev/null 2>&1 || true
+  fi
+  wait_ready "$n"
 }
 
 case "${1:-up}" in
-  up)     configure; preflight; docker compose up -d --build --remove-orphans; wait_ready ;;
-  update) configure; preflight; docker compose build --pull; docker compose up -d --remove-orphans; wait_ready ;;
-  status) docker compose ps ;;
+  up)     configure; load_env; preflight; start up ;;
+  update) configure; load_env; preflight; start update ;;
+  scale)
+    valid_count "${2:-}" || die "usage: $0 scale N   (N = 1-${MAX_RUNNERS})"
+    configure; set_env RUNNERS "$2"; load_env; preflight; start up ;;
+  status)
+    [[ -f .env ]] && load_env || RUNNERS="$DEFAULT_RUNNERS"
+    echo "Configured runners: ${RUNNERS} (max ${MAX_RUNNERS})"
+    docker compose ps ;;
   logs)   docker compose logs -f --tail=100 ;;
   down)   docker compose down ;;
-  *)      die "usage: $0 [up|update|status|logs|down]" ;;
+  *)      die "usage: $0 [up|scale N|update|status|logs|down]" ;;
 esac

@@ -9,9 +9,11 @@ permissions:
 
 jobs:
   compose:
-    # Deliberately GitHub-hosted: this repo must stay buildable when the
-    # self-hosted runners themselves are down.
-    runs-on: ubuntu-latest
+    # Pushes (only people with write access can make them) use the self-hosted runners when
+    # the RUNS_ON variable is set. Pull requests, which can come from forks and run code that
+    # a stranger wrote, ALWAYS use GitHub-hosted runners: this repository is public.
+    # With RUNS_ON unset, or not shared with this repository, everything is GitHub-hosted.
+    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -22,4 +24,6 @@ jobs:
         run: ORG_NAME=example ORG_PAT=dummy docker compose build runner-1
 
       - name: Shellcheck
-        run: shellcheck run.sh scripts/*.sh
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
+          shellcheck run.sh scripts/*.sh

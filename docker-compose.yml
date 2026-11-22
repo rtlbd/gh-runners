@@ -1,5 +1,6 @@
 # Ephemeral GitHub Actions runners with isolated Docker-in-Docker daemons.
 #
+# Up to 5 runner pairs are defined; `./run.sh scale N` (1-5) decides how many are running.
 # Each pair is one runner plus its own DinD sidecar:
 #   * the runner shares the sidecar's network namespace, so ports published by
 #     containers a job starts (e.g. localhost:3306) are reachable by the job
@@ -8,7 +9,8 @@
 #     `docker system prune` and friends cannot affect other workloads.
 #
 # Runners are ephemeral: each takes exactly one job, exits, and is restarted
-# with a fresh registration.
+# with a fresh registration. Memory/CPU limits are set by ./run.sh from the
+# number of pairs (override with the variables in .env.example).
 
 x-dind: &dind
   image: docker:27-dind
@@ -29,7 +31,7 @@ x-runner: &runner
   image: gh-runners:local
   restart: unless-stopped
   cpus: ${RUNNER_CPUS:-4}
-  mem_limit: ${RUNNER_MEMORY:-4g}
+  mem_limit: ${RUNNER_MEMORY:-3g}
 
 # The work directory is shared between each runner and its DinD daemon at the SAME path
 # (job containers bind-mount it from the daemon's side). Keep it out of /tmp: the DinD
@@ -83,12 +85,78 @@ services:
     volumes:
       - work-2:/runner-work
 
+  dind-3:
+    <<: *dind
+    networks: [net3]
+    volumes:
+      - dind-3-data:/var/lib/docker
+      - work-3:/runner-work
+
+  runner-3:
+    <<: *runner
+    network_mode: "service:dind-3"
+    depends_on:
+      dind-3:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-3
+    volumes:
+      - work-3:/runner-work
+
+  dind-4:
+    <<: *dind
+    networks: [net4]
+    volumes:
+      - dind-4-data:/var/lib/docker
+      - work-4:/runner-work
+
+  runner-4:
+    <<: *runner
+    network_mode: "service:dind-4"
+    depends_on:
+      dind-4:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-4
+    volumes:
+      - work-4:/runner-work
+
+  dind-5:
+    <<: *dind
+    networks: [net5]
+    volumes:
+      - dind-5-data:/var/lib/docker
+      - work-5:/runner-work
+
+  runner-5:
+    <<: *runner
+    network_mode: "service:dind-5"
+    depends_on:
+      dind-5:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-5
+    volumes:
+      - work-5:/runner-work
+
 networks:
   net1: {}
   net2: {}
+  net3: {}
+  net4: {}
+  net5: {}
 
 volumes:
   dind-1-data: {}
-  dind-2-data: {}
   work-1: {}
+  dind-2-data: {}
   work-2: {}
+  dind-3-data: {}
+  work-3: {}
+  dind-4-data: {}
+  work-4: {}
+  dind-5-data: {}
+  work-5: {}
