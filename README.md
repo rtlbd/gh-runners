@@ -70,6 +70,7 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh logs` | Follow logs |
 | `./run.sh update` | Pull newer base images, rebuild, restart |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
+| `./run.sh usage` | How long the runners worked, per job, repository and runner (see *Usage report*) |
 | `./run.sh cleanup` | Free disk space used by the DinD build caches now |
 | `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
 
@@ -97,6 +98,19 @@ Set in `.env` (see `.env.example`):
 | `RUNNERS` | `2` | Runners working at the same time (1-5), set by `./run.sh scale N` |
 | `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / auto | Limits per runner container |
 | `DIND_CPUS` / `DIND_MEMORY` | `4` / auto | Limits per DinD daemon |
+
+## Usage report
+
+```bash
+./run.sh usage                       # last 24 hours
+./run.sh usage --days 7              # last week
+./run.sh usage --days 30 --repos app,api
+./run.sh usage --all                 # also count GitHub-hosted jobs
+```
+
+Prints the time jobs occupied the self-hosted runners, as three tables: per job (`repo / workflow / job`), per repository and per runner, with the number of jobs, the average duration, and the total in minutes (also rounded up per job the way GitHub bills hosted minutes). Several runners work in parallel, so the total can exceed the elapsed time.
+
+It reads job timings from the GitHub API, so it needs `USAGE_TOKEN` in `.env`: a fine-grained token whose resource owner is your organization, with the repository permission *Actions: Read-only* on the repositories you want to measure. This is separate from `ORG_PAT`, which can only register runners. GitHub also shows organization-wide numbers in the web UI (*Insights → Actions usage metrics*, where available on your plan).
 
 ## Scaling
 

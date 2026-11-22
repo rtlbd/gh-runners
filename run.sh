@@ -9,6 +9,7 @@
 #   ./run.sh down         stop and remove containers (volumes are kept)
 #   ./run.sh cleanup      free disk space used by the DinD caches now
 #   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
+#   ./run.sh usage [--days N] [--repos a,b] [--all]   how long the runners worked, per job
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
 set -euo pipefail
@@ -188,5 +189,10 @@ case "${1:-up}" in
   down)   docker compose down ;;
   cleanup) exec ./scripts/cleanup.sh ;;
   cron)   cron_manage "${2:-status}" ;;
-  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron]" ;;
+  usage)
+    [[ -f .env ]] || die "no .env yet; run ./run.sh first"
+    command -v python3 >/dev/null 2>&1 || die "python3 is required for the usage report"
+    load_env; shift
+    exec python3 scripts/usage.py "$@" ;;
+  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron|usage]" ;;
 esac
