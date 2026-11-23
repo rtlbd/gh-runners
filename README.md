@@ -147,7 +147,7 @@ It reads job timings from the GitHub API, so it needs `USAGE_TOKEN` in `.env`: a
 
 Each runner takes one job at a time, so `N` runners = `N` concurrent jobs; the rest queue. `scale` starts the missing pairs, removes the surplus ones (their caches stay in Docker volumes) and waits until all runners are online.
 
-**Memory is shared.** Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` gives the pairs 85% of the host RAM, split between them (60% runner, 40% DinD), so a busy stack cannot starve other workloads on the machine. More runners therefore means less memory per job: on an 11 GB host, 2 runners get about 3 GB + 2 GB each, 5 runners only about 1.2 GB + 0.8 GB, which is enough for linting and small test suites but not for full compose stacks, `go test -race` or QEMU image builds. The script warns when the share per runner falls below 2 GB.
+**Memory is shared.** Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` gives the pairs 85% of the host RAM, split between them (60% DinD, 40% runner, because image builds run inside the DinD daemon; caps 6 GB and 4 GB), so a busy stack cannot starve other workloads on the machine. More runners therefore means less memory per job: on an 11 GB host, 3 runners get about 1.3 GB (runner) + 2 GB (DinD) each, 5 runners only about 0.8 GB + 1.2 GB, which is enough for linting and small test suites but not for Rust or QEMU image builds or `go test -race`; those get OOM-killed (`dmesg -T | grep -i oom`). Limits are ceilings, not reservations: for build-heavy repositories set for example `DIND_MEMORY=6g` and `RUNNER_MEMORY=2g` in `.env` and keep the runner count at 3 or fewer. The script warns when a DinD daemon would get less than 2 GB.
 
 ## Security considerations
 
