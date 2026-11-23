@@ -64,14 +64,15 @@ calc_limits() {
   total_mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
   if (( total_mb > 0 )); then
     per=$(( total_mb * 85 / 100 / n ))
-    rmem=$(( per * 60 / 100 )); dmem=$(( per - rmem ))
-    (( rmem > 6144 )) && rmem=6144
-    (( dmem > 4096 )) && dmem=4096
+    # Image builds (cargo, go build, QEMU) run inside the DinD daemon, so it gets the larger share.
+    dmem=$(( per * 60 / 100 )); rmem=$(( per - dmem ))
+    (( rmem > 4096 )) && rmem=4096
+    (( dmem > 6144 )) && dmem=6144
     export RUNNER_MEMORY="${RUNNER_MEMORY:-${rmem}m}"
     export DIND_MEMORY="${DIND_MEMORY:-${dmem}m}"
     echo "Limits per pair: runner ${RUNNER_MEMORY}, DinD ${DIND_MEMORY} (host has ${total_mb}MB, ${n} pair(s))"
-    if (( rmem < 2048 )) && [[ -z "${RUNNER_MEMORY_SET_BY_USER:-}" ]]; then
-      echo "warning: only ~${rmem}MB per runner; heavy jobs (full compose stacks, Go -race, QEMU builds)" >&2
+    if (( dmem < 2048 )) && [[ -z "${DIND_MEMORY_SET_BY_USER:-}" ]]; then
+      echo "warning: only ~${dmem}MB per DinD daemon; image builds (Rust, Go, QEMU) and full compose stacks" >&2
       echo "         may be OOM-killed. Use fewer runners or set RUNNER_MEMORY/DIND_MEMORY in .env." >&2
     fi
   fi
@@ -209,7 +210,7 @@ wait_ready() {
 
 start() {
   local mode="$1" n="$RUNNERS"
-  [[ -n "${RUNNER_MEMORY:-}" ]] && export RUNNER_MEMORY_SET_BY_USER=1
+  [[ -n "${DIND_MEMORY:-}" ]] && export DIND_MEMORY_SET_BY_USER=1
   calc_limits "$n"
   local surplus
   surplus="$(surplus_services "$n")"
