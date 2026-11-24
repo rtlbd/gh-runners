@@ -63,6 +63,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/usage/sync", a.requireAuth(a.handleUsageSync))
 	mux.HandleFunc("GET /api/audit", a.requireAuth(a.handleAudit))
 	mux.HandleFunc("GET /api/alerts", a.requireAuth(a.handleAlerts))
+	mux.HandleFunc("POST /api/alerts/hide", a.requireAuth(a.handleAlertHide))
 	mux.HandleFunc("POST /api/alerts/test", a.requireAuth(a.handleAlertTest))
 	mux.HandleFunc("GET /api/backups", a.requireAuth(a.handleBackups))
 	mux.HandleFunc("POST /api/backups", a.requireAuth(a.handleBackupNow))

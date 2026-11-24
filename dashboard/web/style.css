@@ -374,3 +374,6 @@ td.wrap { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .secret { font-family: var(--mono); font-size: 15px; letter-spacing: 1px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
 .codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
 .codes code { font-family: var(--mono); font-size: 15px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; text-align: center; user-select: all; }
+
+.alert-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.alert-side .btn.small { padding: 3px 9px; font-size: 12px; }

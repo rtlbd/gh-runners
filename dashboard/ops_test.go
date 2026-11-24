@@ -699,3 +699,27 @@ func TestBackupNeverDeletesTheNewestEvenIfKeepIsZero(t *testing.T) {
 		t.Fatalf("kept %d backups", len(got))
 	}
 }
+
+func TestHideAlertBanner(t *testing.T) {
+	app := backupApp(t, nil)
+	al := app.alerts
+	al.mu.Lock()
+	al.state["disk"] = &alertState{Key: "disk", Title: "Disk", Text: "full", FiredAt: al.now()}
+	al.mu.Unlock()
+	if al.Hide("nope", time.Hour) {
+		t.Fatal("hid an alert that does not exist")
+	}
+	if !al.Hide("disk", time.Hour) {
+		t.Fatal("could not hide an active alert")
+	}
+	if got := al.Active(); len(got) != 1 || got[0].HiddenUntil == 0 {
+		t.Fatalf("hidden alert must stay listed with HiddenUntil set: %+v", got)
+	}
+	al.mu.Lock()
+	al.drop("disk") // the problem went away
+	al.state["disk"] = &alertState{Key: "disk", Title: "Disk", Text: "full again", FiredAt: al.now()}
+	al.mu.Unlock()
+	if got := al.Active(); len(got) != 1 || got[0].HiddenUntil != 0 {
+		t.Fatalf("a problem that comes back must show again: %+v", got)
+	}
+}

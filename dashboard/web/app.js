@@ -204,9 +204,21 @@ async function refreshOverview() {
 }
 
 /* ---------- overview ---------- */
+$('#tab-overview').addEventListener('click', async (e) => {
+  const hide = e.target.closest('[data-hide-alert]'), show = e.target.closest('[data-show-alerts]');
+  if (!hide && !show) return;
+  e.preventDefault();
+  try {
+    if (hide) { await api('/api/alerts/hide', { method: 'POST', body: { key: hide.dataset.hideAlert, hours: 24 } }); toast('Hidden for 24 hours. It comes back if the problem returns.', 'ok'); }
+    else await Promise.all((S.ov.alerts || []).filter((a) => a.hiddenUntil).map((a) => api('/api/alerts/hide', { method: 'POST', body: { key: a.key, hours: 0 } })));
+  } catch (err) { toast(err.message, 'bad', 7000); }
+  refreshOverview();
+});
 function alerts(ov) {
   let h = '';
-  (ov.alerts || []).forEach((a) => { h += `<div class="alert bad"><div class="grow"><strong>${esc(a.title)}</strong><div class="alert-text">${esc(a.text)}</div></div><span class="muted nowrap">${ago(a.since * 1000)}</span></div>`; });
+  (ov.alerts || []).filter((a) => !a.hiddenUntil).forEach((a) => { h += `<div class="alert bad"><div class="grow"><strong>${esc(a.title)}</strong><div class="alert-text">${esc(a.text)}</div></div><div class="alert-side"><span class="muted nowrap">${ago(a.since * 1000)}</span><button class="btn small" data-hide-alert="${esc(a.key)}" title="Hide this banner for 24 hours">Hide 24h</button></div></div>`; });
+  const hid = (ov.alerts || []).filter((a) => a.hiddenUntil).length;
+  if (hid) h += `<div class="muted" style="margin:4px 2px 8px;font-size:.85rem">${hid} alert${hid > 1 ? 's' : ''} hidden for now · <a href="#" data-show-alerts>show</a></div>`;
   if (ov.dockerError) h += `<div class="alert bad"><strong>Docker</strong><div class="grow">${esc(ov.dockerError)}</div></div>`;
   if (ov.githubError) h += `<div class="alert warn"><strong>GitHub</strong><div class="grow">${esc(ov.githubError)}</div></div>`;
   if (ov.task && !ov.task.done) h += `<div class="alert info"><strong>Running</strong><div class="grow">${esc(taskTitle(ov.task))} · started ${ago(ov.task.started)} by ${esc(ov.task.user)}</div><a href="#runners">View</a></div>`;

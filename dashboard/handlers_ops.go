@@ -47,6 +47,26 @@ func (a *App) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleAlertHide hides one alert's banner for 24 hours (or shows it again with hours=0).
+func (a *App) handleAlertHide(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Key   string `json:"key"`
+		Hours int    `json:"hours"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil || in.Key == "" || in.Hours < 0 || in.Hours > 24*30 {
+		jsonError(w, http.StatusBadRequest, "key and hours (0-720) are required")
+		return
+	}
+	if in.Hours == 0 {
+		_, _ = a.db.Exec(`DELETE FROM kv WHERE key=?`, hideKeyPrefix+in.Key)
+	} else if !a.alerts.Hide(in.Key, time.Duration(in.Hours)*time.Hour) {
+		jsonError(w, http.StatusNotFound, "that alert is no longer active")
+		return
+	}
+	writeAudit(a.db, userOf(r).Name, "alert-hide", in.Key, fmt.Sprintf("%dh", in.Hours))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 func (a *App) handleAlertTest(w http.ResponseWriter, r *http.Request) {
 	if len(a.alerts.Channels()) == 0 {
 		jsonError(w, http.StatusConflict, "no channel configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, DISCORD_WEBHOOK_URL or ALERT_WEBHOOK_URL in .env and restart the dashboard")
