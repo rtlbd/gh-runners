@@ -160,9 +160,11 @@ func TestComputeUsage(t *testing.T) {
 
 // fakeDocker serves the handful of Docker Engine endpoints the dashboard uses.
 type fakeDocker struct {
-	mu      sync.Mutex
-	state   map[string]string
-	actions []string
+	mu         sync.Mutex
+	state      map[string]string
+	actions    []string
+	events     []string // JSON lines served by /events
+	eventQuery string   // the filters and "since" of the last /events request
 }
 
 func (f *fakeDocker) serve(t *testing.T) string {
@@ -193,6 +195,15 @@ func (f *fakeDocker) serve(t *testing.T) string {
 	mux.HandleFunc("GET /containers/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(frame(1, "2026-11-22T10:00:00Z Listening for Jobs\n"))
 		_, _ = w.Write(frame(1, "2026-11-22T10:01:00Z 2026-11-22 10:01:00Z: Running job: Build\n"))
+	})
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		q := r.URL.Query()
+		f.eventQuery = q.Get("filters") + " since=" + q.Get("since") + " until=" + q.Get("until")
+		for _, line := range f.events {
+			_, _ = io.WriteString(w, line+"\n")
+		}
 	})
 	mux.HandleFunc("POST /containers/{id}/{action}", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

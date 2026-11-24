@@ -19,14 +19,19 @@ import (
 )
 
 type App struct {
-	cfg       Config
-	db        *sql.DB
-	docker    *Docker
-	gh        *GitHub
-	collector *Collector
-	tasks     *Tasks
-	limiter   *Limiter
-	loc       *time.Location
+	cfg        Config
+	db         *sql.DB
+	docker     *Docker
+	gh         *GitHub
+	collector  *Collector
+	alerts     *Alerts
+	backups    *Backups
+	access     *Access          // Cloudflare Access verification, nil when not configured
+	challenges *challenges      // passwords that were right and wait for a two-factor code
+	now        func() time.Time // the clock of the two-factor checks (tests move it)
+	tasks      *Tasks
+	limiter    *Limiter
+	loc        *time.Location
 
 	mu        sync.Mutex
 	ghAt      time.Time
@@ -60,6 +65,12 @@ func newApp(cfg Config, db *sql.DB) *App {
 		jobStates: map[string]cached[JobState]{},
 	}
 	a.collector = &Collector{app: a, kick: make(chan struct{}, 1)}
+	a.challenges = newChallenges()
+	if cfg.AccessTeam != "" && cfg.AccessAUD != "" {
+		a.access = newAccess(cfg.AccessTeam, cfg.AccessAUD)
+	}
+	a.alerts = newAlerts(a, cfg.Alerts)
+	a.backups = &Backups{app: a}
 	return a
 }
 
@@ -281,8 +292,11 @@ type Overview struct {
 	Pairs   []PairView      `json:"pairs"`
 	Others  []ContainerView `json:"others,omitempty"`
 	Memory  MemoryConfig    `json:"memory"`
-	Host    HostStats       `json:"host"`
-	Usage   struct {
+	Alerts  []ActiveAlert   `json:"alerts"`
+	// StuckHours: a job running longer than this is flagged (0 = off).
+	StuckHours float64   `json:"stuckHours"`
+	Host       HostStats `json:"host"`
+	Usage      struct {
 		Today bucket `json:"today"`
 		Month bucket `json:"month"`
 		All   bucket `json:"all"`
@@ -359,6 +373,7 @@ func (a *App) overview(ctx context.Context) *Overview {
 	defined := a.maxPairs()
 	ov.Summary.Defined, ov.Summary.Configured = defined, configured
 	ov.Memory = a.memoryConfig()
+	ov.StuckHours = a.cfg.Alerts.StuckAfter.Hours()
 
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

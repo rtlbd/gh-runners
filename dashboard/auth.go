@@ -139,6 +139,10 @@ func isHTTPS(r *http.Request) bool {
 }
 
 func (a *App) clientIP(r *http.Request) string {
+	// Cloudflare Access has vouched for this request: its connecting-IP header is genuine.
+	if ip, _ := r.Context().Value(accessIPKey).(string); ip != "" {
+		return ip
+	}
 	if a.cfg.TrustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			return strings.TrimSpace(strings.Split(xff, ",")[0])
@@ -149,6 +153,12 @@ func (a *App) clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// setupAllowed is what a user without two-factor sign-in may still do when REQUIRE_2FA is on.
+var setupAllowed = map[string]bool{
+	"/api/me": true, "/api/logout": true, "/api/password": true,
+	"/api/2fa/setup": true, "/api/2fa/enable": true,
 }
 
 // requireAuth protects API handlers. State-changing requests must also carry the
@@ -163,6 +173,10 @@ func (a *App) requireAuth(h http.HandlerFunc) http.HandlerFunc {
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-GHR") != "1" {
 			jsonError(w, http.StatusForbidden, "missing X-GHR header")
+			return
+		}
+		if a.cfg.Require2FA && !a.hasTOTP(u.ID) && !setupAllowed[r.URL.Path] {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "set up two-factor sign-in first (Settings)", "code": "2fa_required"})
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), userKey, u)))

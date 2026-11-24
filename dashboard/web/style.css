@@ -172,6 +172,8 @@ main { padding: 16px; padding-bottom: calc(var(--nav-h) + 24px + env(safe-area-i
 .alert.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .alert.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .alert .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.alert-text { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.sub-num { font-size: 12px; color: var(--muted); font-weight: 400; }
 
 /* status pills */
 .pill {
@@ -250,9 +252,6 @@ main { padding: 16px; padding-bottom: calc(var(--nav-h) + 24px + env(safe-area-i
 .stepper { display: flex; align-items: center; gap: 10px; }
 .stepper .count { font-size: 34px; font-weight: 800; min-width: 54px; text-align: center; letter-spacing: -1px; }
 .stepper .icon-btn { width: 44px; height: 44px; font-size: 22px; }
-.dots { display: flex; gap: 4px; margin-top: 4px; max-width: 280px; }
-.dots span { flex: 1 1 0; min-width: 6px; max-width: 22px; height: 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); }
-.dots span.on { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-color: transparent; }
 .console {
   background: var(--log-bg); color: var(--log-text); font: 12px/1.5 var(--mono); border-radius: var(--radius-sm);
   padding: 10px 12px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border);
@@ -367,3 +366,11 @@ td.wrap { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .toast.ok { border-left-color: var(--ok); } .toast.bad { border-left-color: var(--bad); } .toast.warn { border-left-color: var(--warn); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* two-factor */
+.qr { width: min(240px, 100%); height: auto; aspect-ratio: 1; display: block; border-radius: 10px; fill: initial; stroke: none; }
+.setup-grid { display: grid; gap: 16px; }
+@media (min-width: 640px) { .setup-grid { grid-template-columns: max-content 1fr; align-items: start; } }
+.secret { font-family: var(--mono); font-size: 15px; letter-spacing: 1px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
+.codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
+.codes code { font-family: var(--mono); font-size: 15px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; text-align: center; user-select: all; }

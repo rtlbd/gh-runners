@@ -30,6 +30,20 @@
     <div id="login-error" class="form-error" role="alert"></div>
     <button class="btn primary block" type="submit">Sign in</button>
   </form>
+  <!-- Second step, when the account has two-factor sign-in -->
+  <form id="login-2fa-form" class="login-card hidden" autocomplete="off">
+    <div class="brand big">
+      <span class="logo" aria-hidden="true"></span>
+      <div><strong>Two-factor sign-in</strong><small>code from your authenticator app</small></div>
+    </div>
+    <label>Code
+      <input name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="14" placeholder="123456" required>
+    </label>
+    <div class="muted" style="font-size:12px">Lost your phone? Use one of your recovery codes instead.</div>
+    <div id="login-2fa-error" class="form-error" role="alert"></div>
+    <button class="btn primary block" type="submit">Verify</button>
+    <button class="btn block" type="button" id="login-2fa-back">Back</button>
+  </form>
 </div>
 
 <!-- App -->

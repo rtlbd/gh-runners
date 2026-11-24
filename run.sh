@@ -10,7 +10,7 @@
 #   ./run.sh cleanup      free disk space used by the DinD caches now
 #   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
 #   ./run.sh usage [--days N] [--repos a,b] [--all]   how long the runners worked, per job
-#   ./run.sh dashboard [up|passwd [USER]|status|logs|down]   web dashboard (see README)
+#   ./run.sh dashboard [up|passwd [USER]|2fa-off USER|backup|status|logs|down]   web dashboard (see README)
 #   ./run.sh cache [status]   registry mirror, cache server and shared tool cache (see README)
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
@@ -205,10 +205,12 @@ dashboard_cmd() {
         echo "HTTPS:     off (put fullchain.pem and privkey.pem in dashboard/certs/ and run this again)"
       fi ;;
     passwd) dashboard_passwd "${2:-}" ;;
+    2fa-off) [[ -n "${2:-}" ]] || die "usage: $0 dashboard 2fa-off USER"; dash exec -T dashboard /app/dashboard user 2fa-off "$2" ;;
+    backup) dash exec -T dashboard /app/dashboard backup ;;
     status) dash ps ;;
     logs)   dash logs -f --tail=100 ;;
     down)   dash down ;;
-    *)      die "usage: $0 dashboard [up|passwd [USER]|status|logs|down]" ;;
+    *)      die "usage: $0 dashboard [up|passwd [USER]|2fa-off USER|backup|status|logs|down]" ;;
   esac
 }
 

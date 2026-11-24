@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -11,6 +12,9 @@ import (
 	"sync"
 	"time"
 )
+
+// kvRepoVisibility holds {"repo": isPrivate} as of the last sync.
+const kvRepoVisibility = "repos:private"
 
 // Collector copies finished GitHub Actions jobs into SQLite so that minutes can be
 // counted per repository, day and month, and kept after GitHub forgets old runs.
@@ -91,12 +95,28 @@ func (c *Collector) runOnce(ctx context.Context) {
 
 func (c *Collector) sync(ctx context.Context) (int, error) {
 	a := c.app
-	repos := a.cfg.UsageRepos
-	if len(repos) == 0 {
-		var err error
-		if repos, err = a.gh.Repos(ctx, a.cfg.Org, a.cfg.UsageToken); err != nil {
-			return 0, fmt.Errorf("list repositories (or set USAGE_REPOS): %w", err)
+	all, err := a.gh.Repos(ctx, a.cfg.Org, a.cfg.UsageToken)
+	if err != nil && len(a.cfg.UsageRepos) == 0 {
+		return 0, fmt.Errorf("list repositories (or set USAGE_REPOS): %w", err)
+	}
+	// With USAGE_REPOS set, a token that cannot list the organization's repositories still
+	// works; their visibility is then unknown and counted as private in the savings estimate.
+	// Visibility decides what a minute would have cost: GitHub-hosted minutes are free in public repositories.
+	vis := map[string]bool{}
+	var repos []string
+	for _, r := range all {
+		vis[r.Name] = r.Private
+		if len(a.cfg.UsageRepos) == 0 {
+			repos = append(repos, r.Name)
 		}
+	}
+	if listed := err == nil; listed {
+		if b, err := json.Marshal(vis); err == nil {
+			kvSet(a.db, kvRepoVisibility, string(b))
+		}
+	}
+	if len(a.cfg.UsageRepos) > 0 {
+		repos = a.cfg.UsageRepos
 	}
 	added := 0
 	var errs []string

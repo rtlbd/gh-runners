@@ -110,15 +110,19 @@ Set in `.env` (see `.env.example`):
 A mobile-friendly web dashboard (Go + SQLite, single container) for the whole stack:
 
 - **Runners at a glance:** how many exist, run, are busy, idle or stopped, which job each one is running and for how long, its GitHub status and labels, CPU and memory of every runner and Docker daemon, uptime and restarts.
-- **Control:** start, stop, restart or re-register a runner; **scale** to 1-10 with live output; run disk cleanup or rebuild & update. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
+- **Control:** start, stop, restart or re-register a runner; **scale** to 1-10 with live output; run disk cleanup or rebuild & update; **cancel the GitHub Actions run** a runner is working on. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
+- **Alerts** to Telegram, Discord or a webhook: a runner down, a job stuck, the disk filling up, the same job failing again and again, out-of-memory kills.
+- **Backups** of the dashboard database every day, the last seven kept, a copy sent to Telegram.
+- **Savings:** what the minutes would have cost on GitHub-hosted runners, per repository and month.
 - **Live logs** of any runner or Docker daemon, with filter, pause, timestamps, wrap and download.
 - **Minutes:** job time per repository for today, yesterday, this and last month, any range and all time, a daily chart and a monthly chart stacked by repository, the slowest jobs, minutes per runner, recent jobs with links, CSV export. Jobs are copied from GitHub into SQLite, so history outlives GitHub's own retention.
 - **Server:** CPU load, memory and disk of the host.
-- **Sign in** with username and password (PBKDF2 hashes, HttpOnly SameSite cookies, CSRF protection, lock-out after repeated failures), password change, dark and light theme.
+- **Sign in** with username and password (PBKDF2 hashes, HttpOnly SameSite cookies, CSRF protection, lock-out after repeated failures), optional **two-factor codes** (TOTP) and optional **Cloudflare Access** in front, password change, dark and light theme.
 
 ```bash
 ./run.sh dashboard            # build and start; asks for the first login
 ./run.sh dashboard passwd     # add a user or change a password
+./run.sh dashboard backup     # back up the database now
 ./run.sh dashboard logs | status | down
 ```
 
@@ -129,6 +133,74 @@ It listens on `http://127.0.0.1:8090` by default. Set `DASHBOARD_BIND=0.0.0.0` (
 **Minutes need a token that can read Actions data.** Either add the repository permission *Actions: Read-only* to `ORG_PAT`, or put a separate fine-grained token in `USAGE_TOKEN`. Days and months are calendar days in `TZ` (for example `TZ=Asia/Dhaka`). Without such a token everything else works and the usage page explains what is missing.
 
 **Security:** the dashboard mounts the Docker socket to manage the runners, so a dashboard login is effectively root on this host. Use a strong password, keep it bound to localhost or a trusted network, and if you publish it (for example through a tunnel) only do so behind HTTPS. When a reverse proxy sets `X-Forwarded-For`, set `TRUST_PROXY=1` so the lock-out counts the real client address.
+
+### Sign-in protection
+
+The dashboard can start and stop your runners, so a stolen password should not be enough. Two layers can be added, alone or together; both are off until you turn them on.
+
+**Two-factor codes (TOTP).** *Settings → Two-factor sign-in → Set up*: enter your password, scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password ...; on a phone, tap the link instead), and type the 6-digit code it shows. You then get 10 recovery codes, shown once: keep them somewhere safe. From then on, signing in asks for the password and then a code, or a recovery code (each works once).
+
+- A code works once: a code that was already used is refused for its 30 seconds, and the previous and next 30-second code are accepted, so a phone clock that is a little off still works.
+- Wrong codes count towards the sign-in lock-out (5 failures, then 1 to 16 minutes), also across new sign-ins with a right password, and one sign-in attempt ends after 5 wrong codes.
+- `REQUIRE_2FA=1` in `.env` makes it mandatory: until a user has set it up, only Settings works, and it cannot be turned off.
+- **Lost phone and recovery codes?** On the server: `./run.sh dashboard 2fa-off USER` turns it off for that user; then sign in with the password and set it up again.
+- The secret is stored in the dashboard's database (it has to be readable to check codes). It is in the backups kept on the server but never in the copy sent to Telegram.
+
+**Cloudflare Access.** Access signs people in at Cloudflare's edge (an emailed code, Google, GitHub ...) before a request reaches your server. The dashboard can also *verify* Cloudflare's signed token on every request, so a request that goes around Cloudflare (straight to your server's address) is refused, and so the real visitor address is known for the lock-out and the activity log.
+
+1. In Cloudflare, *Zero Trust → Access → Applications → Add an application → Self-hosted*: the application domain is the dashboard's hostname (for example `runner.example.com`, which must be proxied, the orange cloud), and a policy that allows only you (for example *Emails*: your address).
+2. Open the application and copy its **Application Audience (AUD) Tag**. Your **team name** is the part before `.cloudflareaccess.com` (*Zero Trust → Settings*).
+3. Put both in `.env` and run `./run.sh dashboard` again:
+
+   ```
+   CF_ACCESS_TEAM_DOMAIN=acme
+   CF_ACCESS_AUD=<the AUD tag>
+   ```
+4. Check: the page now asks for the Cloudflare sign-in first, then the dashboard's own; `curl -I` straight to your server answers `403`. *Settings → System* shows who Cloudflare let in.
+
+The check covers everything (page, API, live logs) except `/healthz`, which Docker's health check calls from inside. If only one of the two settings is set, the dashboard refuses to start rather than run unprotected. Cloudflare's signing keys are fetched from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` (so the dashboard needs outbound HTTPS) and kept for up to a day if Cloudflare cannot be reached. Browsers only: API clients without a Cloudflare sign-in are refused.
+
+### Alerts
+
+Set at least one channel in `.env` and run `./run.sh dashboard` again; **Settings → Send test alert** checks it. Without a channel the problems still show at the top of the Overview.
+
+| Channel | Settings |
+|---|---|
+| Telegram | `TELEGRAM_BOT_TOKEN` (create a bot with @BotFather) and `TELEGRAM_CHAT_ID` (send the bot a message, then open `https://api.telegram.org/bot<token>/getUpdates` in your own browser: the id is `chat.id`; groups have a negative id) |
+| Discord | `DISCORD_WEBHOOK_URL` (channel settings → Integrations → Webhooks) |
+| Webhook | `ALERT_WEBHOOK_URL`: receives `{"kind","key","title","text","name","time"}` as JSON; `kind` is `alert`, `resolved`, `event` or `test` |
+
+What is checked, every minute (all thresholds are in `.env.example`):
+
+- a runner that should be running is stopped, or its container runs but GitHub does not see it online, for 5 minutes (a runner is briefly offline between ephemeral jobs; nothing is reported while a scale or update is running);
+- a job has been running longer than `ALERT_STUCK_HOURS` (6): use **Cancel run** on the runner card;
+- the Docker disk is at `ALERT_DISK_PERCENT` (80%) or more: run **Disk cleanup**;
+- the same job failed `ALERT_FAIL_STREAK` (3) runs in a row, the last one within a day (cancelled runs are ignored; needs the usage token);
+- a container's memory limit killed a process (out of memory), also inside a Docker-in-Docker daemon;
+- Docker itself cannot be reached.
+
+A problem is reported once, repeated every `ALERT_REPEAT_HOURS` (6) while it lasts, and reported again when it is over. Every message is kept in **Activity**, with the channels that received it. Bot tokens and webhook URLs are never shown in the dashboard or in error messages.
+
+### Backups
+
+The dashboard keeps job history (minutes can only be read from GitHub for a limited time), users and the activity log in one SQLite file. Every day at `BACKUP_AT` (03:30 in `TZ`) a consistent copy is made while the dashboard runs, gzipped into the data volume (`/data/backups`), and the last `BACKUP_KEEP` (7) are kept. **Settings → Back up now** or `./run.sh dashboard backup` makes one on demand.
+
+With Telegram set up, each backup is also sent to the chat as a file, **without password hashes, two-factor secrets and login sessions** (those stay on the server only). To restore, stop the dashboard, unpack the file over the database and start it again; users that are missing from a Telegram copy are created again with `./run.sh dashboard passwd` (and set up two-factor again):
+
+```bash
+./run.sh dashboard down
+docker run --rm -v gh-runners-dashboard_dashboard-data:/data alpine sh -c \
+  'cd /data && rm -f dashboard.db-wal dashboard.db-shm && gunzip -c backups/dashboard-YYYYMMDD-HHMMSS.db.gz > dashboard.db'
+./run.sh dashboard           # for a Telegram copy: asks for the first user
+```
+
+### Cancel run
+
+A busy runner card has **Cancel run**: it finds the workflow run behind the job (GitHub shows which runner works on which job) and cancels it, so the whole run stops, including its jobs on other runners. Once a job has run longer than the stuck limit the button becomes **Force cancel**, which skips `always()` steps and is for runs that ignore a normal cancel. Cancelling needs a token with the repository permission *Actions: Read and write*: put it in `CANCEL_TOKEN` (the read-only `USAGE_TOKEN` is not enough, and is the default if `CANCEL_TOKEN` is unset).
+
+### Savings
+
+**Usage** shows what the self-hosted minutes would have cost on GitHub-hosted runners: every job rounded up to whole minutes (as GitHub bills) times `HOSTED_RATE_USD` (default 0.008, the Linux 2-core price; check GitHub's current price list), per repository and month, in dollars and, with `USD_TO_BDT` (default 122; set the current rate, or 0 for dollars only), in taka. It is an estimate: public repositories are free on GitHub-hosted runners, so they save nothing, and the free minutes included in a GitHub plan are not subtracted.
 
 ## Usage report
 

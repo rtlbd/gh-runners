@@ -20,7 +20,9 @@ sed -e "s#/opt/ghr/patch-runner.py#$IMG/patch-runner.py#" \
 chmod +x "$T/entry.sh"
 
 mkdll() { python3 -c "import sys; sys.stdout.buffer.write(b'MZxx' + 'ACTIONS_RESULTS_URL'.encode('utf-16-le') + b'yy')" > "$T/dll"; }
-run() { RUNNER_WORKER_DLL="$T/dll" "$@"; }
+# The tests must not depend on where they run: a runner that uses the cache server gives its steps
+# ACTIONS_RESULTS_URL and DISABLE_AUTO_UPDATE, which the wrapper under test also sets.
+run() { env -u ACTIONS_RESULTS_URL -u DISABLE_AUTO_UPDATE -u CACHE_SERVER_URL RUNNER_WORKER_DLL="$T/dll" "$@"; }
 state() { RUNNER_WORKER_DLL="$T/dll" python3 "$IMG/patch-runner.py" status; }
 
 mkdll
