@@ -318,6 +318,19 @@ func (al *Alerts) conditions(ov *Overview) map[string]Cond {
 		}
 	}
 
+	if h := ov.Host; cfg.MemPercent > 0 && h.MemTotal > 0 && h.MemAvail <= h.MemTotal {
+		used := 100 * float64(h.MemTotal-h.MemAvail) / float64(h.MemTotal)
+		thr := float64(cfg.MemPercent)
+		if used >= thr || (al.isFired("memory:high") && used >= thr-5) {
+			c["memory:high"] = Cond{
+				Title: fmt.Sprintf("Server memory is %.0f%% used", used),
+				Text: fmt.Sprintf("%s free of %s. Jobs share the RAM; if it runs out the biggest job is killed. See which runner uses it in Runners; ./run.sh swap 8G adds a cushion.",
+					humanBytes(int64(h.MemAvail)), humanBytes(int64(h.MemTotal))),
+				For: cfg.MemFor, // short peaks of a build are normal
+			}
+		}
+	}
+
 	for k, v := range al.failConditions(now) {
 		c[k] = v
 	}

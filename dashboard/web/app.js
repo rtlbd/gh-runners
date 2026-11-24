@@ -306,8 +306,9 @@ function runnerCard(p) {
       <button class="btn sm" data-logs="${esc(p.name)}">Logs</button>
     </div></div>`;
 }
-// Same rule as calc_limits in run.sh: 85% of RAM split into MEMORY_SLOTS shares, 60% DinD / 40% runner,
-// capped at 6 GB / 4 GB; RUNNER_MEMORY / DIND_MEMORY in .env win.
+// Same rules as calc_limits in run.sh. shared (default): one pair may use DinD 75% / runner 35% of
+// 85% of RAM, fair share (85% / pairs) when RAM is short. fixed: 85% split into MEMORY_SLOTS shares,
+// 60% DinD / 40% runner, capped at 6 GB / 4 GB. RUNNER_MEMORY / DIND_MEMORY in .env win.
 function parseMem(v) {
   const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)i?b?\s*$/i.exec(v || '');
   if (!m) return 0;
@@ -315,6 +316,10 @@ function parseMem(v) {
 }
 function memLimits(total, n, cfg) {
   if (!total || !n) return {};
+  if (cfg.mode !== 'fixed') {
+    const usable = total * 0.85;
+    return { shared: true, dind: parseMem(cfg.dindMemory) || usable * 0.75, runner: parseMem(cfg.runnerMemory) || usable * 0.35, fair: usable / n };
+  }
   const slots = Math.min(Math.max(1, cfg.slots || 3), n), per = (total * 0.85) / slots;
   const dind = parseMem(cfg.dindMemory) || Math.min(per * 0.6, 6 * 1024 ** 3);
   const runner = parseMem(cfg.runnerMemory) || Math.min(per - per * 0.6, 4 * 1024 ** 3);
@@ -341,7 +346,7 @@ function renderRunners() {
           <div style="min-width:0;flex:1"><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong>
             <div class="muted" style="font-size:12px">max ${s.defined}</div></div>
         </div>
-        <p class="muted" style="font-size:13px;margin:12px 0">${lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
+        <p class="muted" style="font-size:13px;margin:12px 0">${lim.shared ? `Shared: one busy job may use all ${host.cpus} cores and up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory; when several are busy each keeps a fair share of ${fmtBytes(lim.fair)}.` : lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
         <div class="btn-group">
           <button class="btn primary" id="scale-apply" ${S.scaleTo === s.configured || (t && !t.done) ? 'disabled' : ''}>Apply</button>
           <button class="btn" id="op-cleanup" ${t && !t.done ? 'disabled' : ''}>Disk cleanup</button>
@@ -740,6 +745,7 @@ function alertsPanel(al) {
         <dt>Runner down</dt><dd>not running, or not connected to GitHub, for ${st.offlineMinutes} min</dd>
         <dt>Stuck job</dt><dd>${st.stuckHours > 0 ? `busy for more than ${st.stuckHours} h` : 'off'}</dd>
         <dt>Disk</dt><dd>${st.diskPercent > 0 ? `Docker disk at ${st.diskPercent}% or more` : 'off'}</dd>
+        <dt>Memory</dt><dd>${st.memPercent > 0 ? `server RAM at ${st.memPercent}% or more for ${st.memMinutes} min` : 'off'}</dd>
         <dt>Failing job</dt><dd>${st.failStreak} failed runs in a row, the last within ${st.failWindowHours} h</dd>
         <dt>Out of memory</dt><dd>a container's memory limit killed a process</dd>
         <dt>Reminder</dt><dd>${st.repeatHours > 0 ? `every ${st.repeatHours} h while a problem lasts` : 'off'}${st.resolved ? ' · tells you when it is over' : ''}</dd>

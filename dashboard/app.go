@@ -121,6 +121,7 @@ func (a *App) configuredRunners() int {
 
 // MemoryConfig is what ./run.sh uses to size the per-pair memory limits (see calc_limits).
 type MemoryConfig struct {
+	Mode         string `json:"mode"` // "shared" (default) or "fixed"
 	Slots        int    `json:"slots"`
 	RunnerMemory string `json:"runnerMemory,omitempty"`
 	DindMemory   string `json:"dindMemory,omitempty"`
@@ -128,7 +129,10 @@ type MemoryConfig struct {
 
 func (a *App) memoryConfig() MemoryConfig {
 	env := a.stackEnv()
-	m := MemoryConfig{Slots: 3, RunnerMemory: env["RUNNER_MEMORY"], DindMemory: env["DIND_MEMORY"]}
+	m := MemoryConfig{Mode: "shared", Slots: 3, RunnerMemory: env["RUNNER_MEMORY"], DindMemory: env["DIND_MEMORY"]}
+	if env["MEMORY_MODE"] == "fixed" {
+		m.Mode = "fixed"
+	}
 	if x, err := strconv.Atoi(env["MEMORY_SLOTS"]); err == nil && x > 0 {
 		m.Slots = x
 	}

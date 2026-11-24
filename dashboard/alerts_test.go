@@ -249,6 +249,33 @@ func TestConditions(t *testing.T) {
 	}
 	al.cfg.DiskPercent = 80
 
+	// Server memory: reported at MemPercent and above, only after MemFor, with hysteresis.
+	al.cfg.MemPercent, al.cfg.MemFor = 90, 5*time.Minute
+	mem := func(used int) *Overview {
+		return &Overview{Host: HostStats{MemTotal: 100 << 30, MemAvail: uint64(100-used) << 30}}
+	}
+	if _, ok := al.conditions(mem(89))["memory:high"]; ok {
+		t.Fatal("89% memory reported")
+	}
+	if c := al.conditions(mem(93))["memory:high"]; c.Title != "Server memory is 93% used" || c.For != 5*time.Minute {
+		t.Fatalf("93%% memory: %+v", c)
+	}
+	al.state["memory:high"] = &alertState{Key: "memory:high", FiredAt: now}
+	if _, ok := al.conditions(mem(86))["memory:high"]; !ok {
+		t.Fatal("memory hysteresis: 86% should still be reported while firing")
+	}
+	if _, ok := al.conditions(mem(84))["memory:high"]; ok {
+		t.Fatal("84% memory still reported")
+	}
+	delete(al.state, "memory:high")
+	if _, ok := al.conditions(&Overview{Host: HostStats{MemTotal: 10, MemAvail: 20}})["memory:high"]; ok {
+		t.Fatal("nonsense numbers must not alert")
+	}
+	al.cfg.MemPercent = 0
+	if _, ok := al.conditions(mem(99))["memory:high"]; ok {
+		t.Fatal("memory alert should be off with ALERT_MEMORY_PERCENT=0")
+	}
+
 	// Failing jobs: the last three runs of the same job all failed.
 	add := func(id int64, repo, wf, job, concl string, ago time.Duration, hosted bool) {
 		self := 1

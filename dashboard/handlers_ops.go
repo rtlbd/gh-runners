@@ -38,7 +38,7 @@ func (a *App) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"channels": a.alerts.Channels(),
 		"settings": map[string]any{
-			"diskPercent": c.DiskPercent, "offlineMinutes": int(c.OfflineFor.Minutes()), "stuckHours": c.StuckAfter.Hours(),
+			"diskPercent": c.DiskPercent, "memPercent": c.MemPercent, "memMinutes": int(c.MemFor.Minutes()), "offlineMinutes": int(c.OfflineFor.Minutes()), "stuckHours": c.StuckAfter.Hours(),
 			"failStreak": c.FailStreak, "failWindowHours": int(c.FailWindow.Hours()), "repeatHours": int(c.Repeat.Hours()),
 			"resolved": c.Resolved,
 		},
