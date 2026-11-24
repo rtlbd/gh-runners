@@ -11,6 +11,7 @@
 #   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
 #   ./run.sh usage [--days N] [--repos a,b] [--all]   how long the runners worked, per job
 #   ./run.sh dashboard [up|passwd [USER]|status|logs|down]   web dashboard (see README)
+#   ./run.sh cache [status]   registry mirror, cache server and shared tool cache (see README)
 #
 # Non-interactive first run:  ORG_NAME=my-org ORG_PAT=... ./run.sh
 set -euo pipefail
@@ -112,8 +113,20 @@ preflight() {
 }
 
 # Service names of the first N pairs, and of the pairs above N.
-wanted_services() { local i; for (( i = 1; i <= $1; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
-surplus_services() { local i; for (( i = $1 + 1; i <= MAX_RUNNERS; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; }
+# Services shared by all pairs: the Docker Hub mirror is on unless REGISTRY_MIRROR=0, the cache
+# server only with CACHE_SERVER=1. The ones that are off are removed on every start.
+shared_on() {
+  [[ "${REGISTRY_MIRROR:-1}" != 0 ]] && printf 'registry-mirror '
+  [[ "${CACHE_SERVER:-0}" == 1 ]] && printf 'cache-server '
+  return 0
+}
+shared_off() {
+  [[ "${REGISTRY_MIRROR:-1}" == 0 ]] && printf 'registry-mirror '
+  [[ "${CACHE_SERVER:-0}" != 1 ]] && printf 'cache-server '
+  return 0
+}
+wanted_services() { local i; for (( i = 1; i <= $1; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; shared_on; }
+surplus_services() { local i; for (( i = $1 + 1; i <= MAX_RUNNERS; i++ )); do printf 'dind-%d runner-%d ' "$i" "$i"; done; shared_off; }
 
 CRON_TAG="# gh-runners-cleanup"
 
@@ -228,9 +241,50 @@ kvm_setup() {
   echo "KVM: /dev/kvm is passed to the runners"
 }
 
+# Turn the caches described in the README on or off: values for docker-compose.yml.
+cache_setup() {
+  local gb="${CACHE_SERVER_MAX_GB:-20}"
+  [[ "${CACHE_SERVER:-0}" =~ ^[01]$ ]] || die "CACHE_SERVER must be 0 or 1 (got '${CACHE_SERVER}')"
+  [[ "${REGISTRY_MIRROR:-1}" =~ ^[01]$ ]] || die "REGISTRY_MIRROR must be 0 or 1 (got '${REGISTRY_MIRROR}')"
+  [[ "$gb" =~ ^[1-9][0-9]*$ ]] || die "CACHE_SERVER_MAX_GB must be a whole number of GB (got '${gb}')"
+  if [[ "${CACHE_SERVER:-0}" == 1 ]]; then
+    export CACHE_SERVER_URL="http://cache-server:3000/"
+    export CACHE_MAX_BYTES=$(( gb * 1073741824 ))
+  else
+    unset CACHE_SERVER_URL
+  fi
+  if [[ "${SHARED_TOOLCACHE:-1}" != 0 ]]; then
+    export HOOK_JOB_STARTED=/opt/ghr/toolcache-pull.sh HOOK_JOB_COMPLETED=/opt/ghr/toolcache-push.sh
+  else
+    unset HOOK_JOB_STARTED HOOK_JOB_COMPLETED
+  fi
+}
+
+cache_cmd() {
+  configure; load_env
+  case "${1:-status}" in
+    status)
+      echo "Docker Hub mirror: ${REGISTRY_MIRROR:-1}   cache server: ${CACHE_SERVER:-0}   shared tool cache: ${SHARED_TOOLCACHE:-1}   (1 = on)"
+      docker compose ps registry-mirror cache-server || true
+      if docker compose exec -T runner-1 true >/dev/null 2>&1; then
+        echo "--- as seen from runner-1"
+        docker compose exec -T runner-1 sh -c '
+          echo "runner binary: $(python3 /opt/ghr/patch-runner.py status)   (patched = the cache server is used)"
+          curl -fsS -m 5 http://registry-mirror:5000/v2/ >/dev/null && echo "registry-mirror: reachable" || echo "registry-mirror: not reachable"
+          curl -fsS -m 5 http://cache-server:3000/health >/dev/null && echo "cache-server: reachable" || echo "cache-server: not reachable"
+          curl -fsS -m 5 http://cache-server:3000/metrics 2>/dev/null | grep "^cache_requests_total" | head -5
+          du -sh /toolcache-shared /opt/hostedtoolcache 2>/dev/null' || true
+      else
+        echo "runner-1 is not running; start the stack first (./run.sh)"
+      fi ;;
+    *) die "usage: $0 cache [status]" ;;
+  esac
+}
+
 start() {
   local mode="$1" n="$RUNNERS"
   kvm_setup
+  cache_setup
   [[ -n "${DIND_MEMORY:-}" ]] && export DIND_MEMORY_SET_BY_USER=1
   calc_limits "$n"
   local surplus
@@ -260,11 +314,12 @@ case "${1:-up}" in
   down)   docker compose down ;;
   cleanup) exec ./scripts/cleanup.sh ;;
   dashboard) shift; dashboard_cmd "$@" ;;
+  cache)  shift; cache_cmd "$@" ;;
   cron)   cron_manage "${2:-status}" ;;
   usage)
     [[ -f .env ]] || die "no .env yet; run ./run.sh first"
     command -v python3 >/dev/null 2>&1 || die "python3 is required for the usage report"
     load_env; shift
     exec python3 scripts/usage.py "$@" ;;
-  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron|usage|dashboard]" ;;
+  *)      die "usage: $0 [up|scale N|update|status|logs|down|cleanup|cron|usage|dashboard|cache]" ;;
 esac

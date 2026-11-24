@@ -23,3 +23,14 @@ COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 
 RUN docker --version && docker compose version && docker buildx version
+
+# Helpers from image/. The wrapper entrypoint switches the runner between GitHub's cache service
+# and a local cache server (CACHE_SERVER=1) and then runs the base image's entrypoint, which is
+# renamed here; the hooks share installed tool versions between runners (see README, "Caches").
+COPY image/ /opt/ghr/
+RUN chmod +x /opt/ghr/*.sh /opt/ghr/patch-runner.py \
+ && mv /entrypoint.sh /entrypoint.base.sh \
+ && mv /opt/ghr/entrypoint.sh /entrypoint.sh \
+ && mkdir -p /toolcache-shared
+# Not fatal: without the patch the runner simply keeps using GitHub's cache (CACHE_SERVER=1 then warns at start).
+RUN python3 /opt/ghr/patch-runner.py check || echo "warning: this runner version cannot be patched for a local cache server"

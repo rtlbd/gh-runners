@@ -26,10 +26,32 @@ jobs:
       - name: Build runner image
         run: ORG_NAME=example ORG_PAT=dummy docker compose build runner-1
 
+      - name: Runner image helpers
+        run: |
+          # The base runner must still contain the string the cache-server patch renames.
+          docker run --rm --entrypoint python3 gh-runners:local /opt/ghr/patch-runner.py check
+          # Patching and restoring must give back the identical binary.
+          docker run --rm --entrypoint bash gh-runners:local -c '
+            set -e
+            f=/actions-runner/bin/Runner.Worker.dll
+            before="$(sha256sum "$f")"
+            python3 /opt/ghr/patch-runner.py enable
+            test "$(python3 /opt/ghr/patch-runner.py status)" = patched
+            python3 /opt/ghr/patch-runner.py disable
+            test "$before" = "$(sha256sum "$f")"
+            test -x /entrypoint.sh && test -x /entrypoint.base.sh && test -x /opt/ghr/toolcache-sync.sh
+            test ! -e /opt/ghr/tests'
+
+      - name: Test image helpers
+        run: |
+          bash image/tests/test_toolcache.sh
+          bash image/tests/test_entrypoint.sh
+          python3 -I image/tests/test_patch_runner.py
+
       - name: Shellcheck
         run: |
           command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
-          shellcheck run.sh scripts/*.sh
+          shellcheck run.sh scripts/*.sh image/*.sh image/tests/*.sh
 
   dashboard:
     runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
