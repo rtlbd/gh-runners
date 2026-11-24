@@ -124,8 +124,9 @@ func (b *Backups) Run(ctx context.Context, now time.Time) (BackupInfo, error) {
 	info := BackupInfo{Name: name, Size: fi.Size(), At: now.Unix()}
 
 	// Keep the newest BACKUP_KEEP backups.
+	keep := max(1, a.cfg.BackupKeep) // never delete the backup that was just made
 	for i, old := range b.List() {
-		if i >= a.cfg.BackupKeep {
+		if i >= keep {
 			_ = os.Remove(filepath.Join(b.dir(), old.Name))
 		}
 	}

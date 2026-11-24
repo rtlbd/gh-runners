@@ -688,3 +688,14 @@ func TestEmptyListsAreJSONArrays(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupNeverDeletesTheNewestEvenIfKeepIsZero(t *testing.T) {
+	app := backupApp(t, nil)
+	app.cfg.BackupKeep = 0 // a misconfiguration must not delete the backup that was just made
+	if _, err := app.backups.Run(t.Context(), time.Date(2026, 11, 24, 3, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if got := app.backups.List(); len(got) != 1 {
+		t.Fatalf("kept %d backups", len(got))
+	}
+}
