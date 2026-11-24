@@ -75,6 +75,8 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh usage` | How long the runners worked, per job, repository and runner (see *Usage report*) |
 | `./run.sh cleanup` | Free disk space used by the DinD build caches now |
 | `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
+| `./run.sh limits` | Show the CPU and memory limits the runners get on this host |
+| `./run.sh swap 8G` | Add a swap file so a job that overshoots the RAM slows down instead of being killed (needs sudo) |
 
 ### Disk cleanup
 
@@ -98,9 +100,10 @@ Set in `.env` (see `.env.example`):
 | `RUNNER_GROUP` | `docker-runners` | Runner group to join |
 | `RUNNER_LABEL` | `docker-runner` | Additional runner label |
 | `RUNNERS` | `2` | Runners working at the same time (1-10), set by `./run.sh scale N` |
-| `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / auto | Limits per runner container |
-| `DIND_CPUS` / `DIND_MEMORY` | `4` / auto | Limits per DinD daemon |
-| `MEMORY_SLOTS` | `3` | Automatic memory limits are sized for this many jobs at full size (see *Scaling*) |
+| `MEMORY_MODE` | `shared` | `shared`: all pairs share the host's cores and RAM, balanced by the kernel; `fixed`: equal shares (see *Scaling*) |
+| `RUNNER_CPUS` / `RUNNER_MEMORY` | auto | Limits per runner container |
+| `DIND_CPUS` / `DIND_MEMORY` | auto | Limits per DinD daemon |
+| `MEMORY_SLOTS` | `3` | `fixed` mode only: memory limits are sized for this many jobs at full size |
 | `REGISTRY_MIRROR` | `1` | Docker Hub pull-through cache; `0` turns it off (see *Caches*) |
 | `CACHE_SERVER` | `0` | `1` starts a local GitHub Actions cache and patches the runner (see *Caches*) |
 | `SHARED_TOOLCACHE` | `1` | Share Go/Node/Python/... installs between runners; `0` turns it off |
@@ -175,6 +178,7 @@ What is checked, every minute (all thresholds are in `.env.example`):
 - a runner that should be running is stopped, or its container runs but GitHub does not see it online, for 5 minutes (a runner is briefly offline between ephemeral jobs; nothing is reported while a scale or update is running);
 - a job has been running longer than `ALERT_STUCK_HOURS` (6): use **Cancel run** on the runner card;
 - the Docker disk is at `ALERT_DISK_PERCENT` (80%) or more: run **Disk cleanup**;
+- the server's RAM is `ALERT_MEMORY_PERCENT` (90%) or more used for `ALERT_MEMORY_MINUTES` (5) minutes;
 - the same job failed `ALERT_FAIL_STREAK` (3) runs in a row, the last one within a day (cancelled runs are ignored; needs the usage token);
 - a container's memory limit killed a process (out of memory), also inside a Docker-in-Docker daemon;
 - Docker itself cannot be reached.
@@ -226,7 +230,14 @@ Each runner takes one job at a time, so `N` runners = `N` concurrent jobs; the r
 
 **KVM (Android emulator, QEMU/KVM jobs).** If the host has `/dev/kvm`, `./run.sh` passes it into every runner container (via `docker-compose.kvm.yml`) and remembers that as `KVM=1` in `.env`; `KVM=0` turns it off. Check the host with `ls -l /dev/kvm` and `sudo apt install cpu-checker && kvm-ok`. If it is missing, enable VT-x/AMD-V in the BIOS (`sudo modprobe kvm_intel` or `kvm_amd`), or, when this machine is itself a VM, enable nested virtualization on the hypervisor (host CPU passthrough). Run `./run.sh up` once on the host after pulling: that creates the runners with the device (running jobs are interrupted) and stores the setting, so scaling from the dashboard keeps it.
 
-**Memory.** Limits are ceilings, not reservations: an idle pair uses a few hundred MB, and a job only takes what it needs up to its limit. Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` splits 85% of the host RAM into `MEMORY_SLOTS` (default 3) equal shares and gives every pair one share (60% DinD, 40% runner, because image builds run inside the DinD daemon; caps 6 GB and 4 GB). On an 11 GB host that is about 1.3 GB (runner) + 2 GB (DinD) per pair, whether 3 or 10 runners are configured, so adding runners does not make every job smaller. With more runners than slots the limits overlap; if more than `MEMORY_SLOTS` jobs need their full share at the same moment, the kernel OOM-kills the largest process (normally the hungriest job; check with `dmesg -T | grep -i oom`). Lower `MEMORY_SLOTS` for bigger limits, raise it for a stricter guarantee, or set `DIND_MEMORY` / `RUNNER_MEMORY` explicitly. CPU limits (`RUNNER_CPUS`, `DIND_CPUS`) are also ceilings: idle cores are shared by whoever is busy.
+**CPU and memory are shared.** By default (`MEMORY_MODE=shared`) the host's cores and RAM are one pool that the Linux kernel balances between the runners, like a load balancer; nothing is set aside for idle runners. Run `./run.sh limits` to see the numbers for your host.
+
+- **CPU:** every runner and DinD daemon may use all cores. A single busy job gets the whole machine; when several are busy the kernel gives each an equal share.
+- **Memory, two levels:** a *hard limit* lets one job use most of the RAM (of 85% of the host RAM: 75% for the DinD daemon, where image builds run, and 35% for the runner), so a heavy build runs while the others are idle. A *fair share* (85% of RAM divided by the number of runners, as `mem_reservation`) decides who gives memory back first when RAM runs short: containers above their share are reclaimed first. On a 16-core, 12 GB host with 10 runners, one job may use 16 cores and about 3.5 GB + 7.4 GB, and each keeps about 1 GB when all are busy.
+- **When RAM is really exhausted** a job is killed, not the host: runner and DinD containers have `oom_score_adj 500`, so the kernel's OOM killer picks them before the dashboard, sshd or a tunnel client. Two heavy builds at once on a small host can still be more than the RAM; the dashboard reports server memory at `ALERT_MEMORY_PERCENT` (90%) and every OOM kill. `./run.sh swap 8G` adds a swap file (needs sudo, `vm.swappiness=10`), so a job that overshoots gets slower instead of being killed. If two heavy jobs collide often, give their workflows a dedicated runner label.
+- `RUNNER_MEMORY`, `DIND_MEMORY`, `RUNNER_CPUS` and `DIND_CPUS` in `.env` always win. `MEMORY_MODE=fixed` restores equal shares instead: 85% of the RAM split into `MEMORY_SLOTS` (default 3) shares, one per pair (60% DinD / 40% runner, caps 6 GB / 4 GB), 4 cores each.
+
+New limits apply when the containers are recreated: `./run.sh up` while the runners are idle.
 
 **Disk.** Every pair keeps its own Docker cache, so 10 runners can use up to twice the disk of 5. The daily cleanup (`./run.sh cron install`) and the Docker Hub mirror keep that in check.
 

@@ -68,6 +68,8 @@ type AlertConfig struct {
 
 	Every       time.Duration // how often conditions are checked
 	DiskPercent int
+	MemPercent  int // host RAM in use for MemFor (0 = off)
+	MemFor      time.Duration
 	OfflineFor  time.Duration // a runner must stay down this long before it is reported
 	StuckAfter  time.Duration // a job running longer than this is reported
 	FailStreak  int           // this many failed runs of the same job in a row
@@ -126,6 +128,8 @@ func loadConfig() Config {
 			Name:          env("ALERT_NAME", ""),
 			Every:         time.Minute,
 			DiskPercent:   envInt("ALERT_DISK_PERCENT", 80),
+			MemPercent:    envInt("ALERT_MEMORY_PERCENT", 90),
+			MemFor:        time.Duration(envInt("ALERT_MEMORY_MINUTES", 5)) * time.Minute,
 			OfflineFor:    time.Duration(envInt("ALERT_OFFLINE_MINUTES", 5)) * time.Minute,
 			StuckAfter:    time.Duration(envFloat("ALERT_STUCK_HOURS", 6)*60) * time.Minute,
 			FailStreak:    max(2, envInt("ALERT_FAIL_STREAK", 3)),

@@ -204,9 +204,21 @@ async function refreshOverview() {
 }
 
 /* ---------- overview ---------- */
+$('#tab-overview').addEventListener('click', async (e) => {
+  const hide = e.target.closest('[data-hide-alert]'), show = e.target.closest('[data-show-alerts]');
+  if (!hide && !show) return;
+  e.preventDefault();
+  try {
+    if (hide) { await api('/api/alerts/hide', { method: 'POST', body: { key: hide.dataset.hideAlert, hours: 24 } }); toast('Hidden for 24 hours. It comes back if the problem returns.', 'ok'); }
+    else await Promise.all((S.ov.alerts || []).filter((a) => a.hiddenUntil).map((a) => api('/api/alerts/hide', { method: 'POST', body: { key: a.key, hours: 0 } })));
+  } catch (err) { toast(err.message, 'bad', 7000); }
+  refreshOverview();
+});
 function alerts(ov) {
   let h = '';
-  (ov.alerts || []).forEach((a) => { h += `<div class="alert bad"><div class="grow"><strong>${esc(a.title)}</strong><div class="alert-text">${esc(a.text)}</div></div><span class="muted nowrap">${ago(a.since * 1000)}</span></div>`; });
+  (ov.alerts || []).filter((a) => !a.hiddenUntil).forEach((a) => { h += `<div class="alert bad"><div class="grow"><strong>${esc(a.title)}</strong><div class="alert-text">${esc(a.text)}</div></div><div class="alert-side"><span class="muted nowrap">${ago(a.since * 1000)}</span><button class="btn small" data-hide-alert="${esc(a.key)}" title="Hide this banner for 24 hours">Hide 24h</button></div></div>`; });
+  const hid = (ov.alerts || []).filter((a) => a.hiddenUntil).length;
+  if (hid) h += `<div class="muted" style="margin:4px 2px 8px;font-size:.85rem">${hid} alert${hid > 1 ? 's' : ''} hidden for now · <a href="#" data-show-alerts>show</a></div>`;
   if (ov.dockerError) h += `<div class="alert bad"><strong>Docker</strong><div class="grow">${esc(ov.dockerError)}</div></div>`;
   if (ov.githubError) h += `<div class="alert warn"><strong>GitHub</strong><div class="grow">${esc(ov.githubError)}</div></div>`;
   if (ov.task && !ov.task.done) h += `<div class="alert info"><strong>Running</strong><div class="grow">${esc(taskTitle(ov.task))} · started ${ago(ov.task.started)} by ${esc(ov.task.user)}</div><a href="#runners">View</a></div>`;
@@ -294,8 +306,9 @@ function runnerCard(p) {
       <button class="btn sm" data-logs="${esc(p.name)}">Logs</button>
     </div></div>`;
 }
-// Same rule as calc_limits in run.sh: 85% of RAM split into MEMORY_SLOTS shares, 60% DinD / 40% runner,
-// capped at 6 GB / 4 GB; RUNNER_MEMORY / DIND_MEMORY in .env win.
+// Same rules as calc_limits in run.sh. shared (default): one pair may use DinD 75% / runner 35% of
+// 85% of RAM, fair share (85% / pairs) when RAM is short. fixed: 85% split into MEMORY_SLOTS shares,
+// 60% DinD / 40% runner, capped at 6 GB / 4 GB. RUNNER_MEMORY / DIND_MEMORY in .env win.
 function parseMem(v) {
   const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)i?b?\s*$/i.exec(v || '');
   if (!m) return 0;
@@ -303,6 +316,10 @@ function parseMem(v) {
 }
 function memLimits(total, n, cfg) {
   if (!total || !n) return {};
+  if (cfg.mode !== 'fixed') {
+    const usable = total * 0.85;
+    return { shared: true, dind: parseMem(cfg.dindMemory) || usable * 0.75, runner: parseMem(cfg.runnerMemory) || usable * 0.35, fair: usable / n };
+  }
   const slots = Math.min(Math.max(1, cfg.slots || 3), n), per = (total * 0.85) / slots;
   const dind = parseMem(cfg.dindMemory) || Math.min(per * 0.6, 6 * 1024 ** 3);
   const runner = parseMem(cfg.runnerMemory) || Math.min(per - per * 0.6, 4 * 1024 ** 3);
@@ -329,7 +346,7 @@ function renderRunners() {
           <div style="min-width:0;flex:1"><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong>
             <div class="muted" style="font-size:12px">max ${s.defined}</div></div>
         </div>
-        <p class="muted" style="font-size:13px;margin:12px 0">${lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
+        <p class="muted" style="font-size:13px;margin:12px 0">${lim.shared ? `Shared: one busy job may use all ${host.cpus} cores and up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory; when several are busy each keeps a fair share of ${fmtBytes(lim.fair)}.` : lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
         <div class="btn-group">
           <button class="btn primary" id="scale-apply" ${S.scaleTo === s.configured || (t && !t.done) ? 'disabled' : ''}>Apply</button>
           <button class="btn" id="op-cleanup" ${t && !t.done ? 'disabled' : ''}>Disk cleanup</button>
@@ -728,6 +745,7 @@ function alertsPanel(al) {
         <dt>Runner down</dt><dd>not running, or not connected to GitHub, for ${st.offlineMinutes} min</dd>
         <dt>Stuck job</dt><dd>${st.stuckHours > 0 ? `busy for more than ${st.stuckHours} h` : 'off'}</dd>
         <dt>Disk</dt><dd>${st.diskPercent > 0 ? `Docker disk at ${st.diskPercent}% or more` : 'off'}</dd>
+        <dt>Memory</dt><dd>${st.memPercent > 0 ? `server RAM at ${st.memPercent}% or more for ${st.memMinutes} min` : 'off'}</dd>
         <dt>Failing job</dt><dd>${st.failStreak} failed runs in a row, the last within ${st.failWindowHours} h</dd>
         <dt>Out of memory</dt><dd>a container's memory limit killed a process</dd>
         <dt>Reminder</dt><dd>${st.repeatHours > 0 ? `every ${st.repeatHours} h while a problem lasts` : 'off'}${st.resolved ? ' · tells you when it is over' : ''}</dd>

@@ -33,6 +33,20 @@ type ActiveAlert struct {
 	Title string `json:"title"`
 	Text  string `json:"text"`
 	Since int64  `json:"since"`
+	// HiddenUntil (unix seconds): the banner is hidden until then; the alert itself is unchanged.
+	HiddenUntil int64 `json:"hiddenUntil,omitempty"`
+}
+
+const hideKeyPrefix = "alert:hide:"
+
+// Hide hides the dashboard banner for an active alert for d. It does not touch the messages
+// sent to Telegram, Discord or the webhook. It reports false when no such alert is active.
+func (al *Alerts) Hide(key string, d time.Duration) bool {
+	if !al.isFired(key) {
+		return false
+	}
+	kvSet(al.app.db, hideKeyPrefix+key, fmt.Sprint(al.now().Add(d).Unix()))
+	return true
 }
 
 // resolveGrace is how long a problem has to be gone before it counts as resolved.
@@ -99,6 +113,7 @@ func unixOrZero(t time.Time) int64 {
 func (al *Alerts) drop(key string) {
 	delete(al.state, key)
 	_, _ = al.app.db.Exec(`DELETE FROM alert_state WHERE key=?`, key)
+	_, _ = al.app.db.Exec(`DELETE FROM kv WHERE key=?`, hideKeyPrefix+key) // a problem that comes back shows again
 }
 
 // Channels lists where messages go (possibly none: alerts then only show in the dashboard).
@@ -123,7 +138,7 @@ func (al *Alerts) Active() []ActiveAlert {
 	out := []ActiveAlert{}
 	for _, st := range al.state {
 		if !st.FiredAt.IsZero() {
-			out = append(out, ActiveAlert{Key: st.Key, Title: st.Title, Text: st.Text, Since: st.FiredAt.Unix()})
+			out = append(out, ActiveAlert{Key: st.Key, Title: st.Title, Text: st.Text, Since: st.FiredAt.Unix(), HiddenUntil: al.hiddenUntil(st.Key)})
 		}
 	}
 	sort.Slice(out, func(i, k int) bool {
@@ -303,6 +318,19 @@ func (al *Alerts) conditions(ov *Overview) map[string]Cond {
 		}
 	}
 
+	if h := ov.Host; cfg.MemPercent > 0 && h.MemTotal > 0 && h.MemAvail <= h.MemTotal {
+		used := 100 * float64(h.MemTotal-h.MemAvail) / float64(h.MemTotal)
+		thr := float64(cfg.MemPercent)
+		if used >= thr || (al.isFired("memory:high") && used >= thr-5) {
+			c["memory:high"] = Cond{
+				Title: fmt.Sprintf("Server memory is %.0f%% used", used),
+				Text: fmt.Sprintf("%s free of %s. Jobs share the RAM; if it runs out the biggest job is killed. See which runner uses it in Runners; ./run.sh swap 8G adds a cushion.",
+					humanBytes(int64(h.MemAvail)), humanBytes(int64(h.MemTotal))),
+				For: cfg.MemFor, // short peaks of a build are normal
+			}
+		}
+	}
+
 	for k, v := range al.failConditions(now) {
 		c[k] = v
 	}
@@ -456,4 +484,12 @@ func (al *Alerts) Loop(ctx context.Context) {
 			al.tick(ctx)
 		}
 	}
+}
+
+func (al *Alerts) hiddenUntil(key string) int64 {
+	var until int64
+	if _, err := fmt.Sscan(kvGet(al.app.db, hideKeyPrefix+key), &until); err != nil || until <= al.now().Unix() {
+		return 0
+	}
+	return until
 }

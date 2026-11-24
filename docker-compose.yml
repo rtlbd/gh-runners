@@ -9,8 +9,9 @@
 #     `docker system prune` and friends cannot affect other workloads.
 #
 # Runners are ephemeral: each takes exactly one job, exits, and is restarted
-# with a fresh registration. Memory/CPU limits are set by ./run.sh from the
-# number of pairs (override with the variables in .env.example).
+# with a fresh registration. Memory/CPU limits are set by ./run.sh: by default the
+# host's cores and RAM are shared by all pairs and balanced by the kernel
+# (override with the variables in .env.example).
 #
 # Shared helpers, reachable from every pair on its own network (the pairs still cannot reach
 # each other):
@@ -33,6 +34,9 @@ x-dind: &dind
     retries: 30
   cpus: ${DIND_CPUS:-4}
   mem_limit: ${DIND_MEMORY:-2g}
+  mem_reservation: ${DIND_MEMORY_RESERVE:-0}
+  # Jobs die before anything else on the host when RAM is exhausted.
+  oom_score_adj: 500
 
 x-runner: &runner
   build: .
@@ -40,6 +44,8 @@ x-runner: &runner
   restart: unless-stopped
   cpus: ${RUNNER_CPUS:-4}
   mem_limit: ${RUNNER_MEMORY:-3g}
+  mem_reservation: ${RUNNER_MEMORY_RESERVE:-0}
+  oom_score_adj: 500
 
 # The work directory is shared between each runner and its DinD daemon at the SAME path
 # (job containers bind-mount it from the daemon's side). Keep it out of /tmp: the DinD
