@@ -176,7 +176,7 @@ func (f *fakeDocker) serve(t *testing.T) string {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		var out []Container
-		for _, svc := range []string{"runner-1", "dind-1", "runner-2", "dind-2"} {
+		for _, svc := range []string{"runner-1", "dind-1", "runner-2", "dind-2", "registry-mirror"} {
 			out = append(out, Container{ID: "id-" + svc + "-0123456789", State: f.state[svc], Image: "img",
 				Labels: map[string]string{"com.docker.compose.service": svc, "com.docker.compose.project": "gh-runners"}})
 		}
@@ -293,6 +293,19 @@ func TestHTTPFlow(t *testing.T) {
 	}
 	if r := do("GET", "/api/logs/../etc", "", false); r.StatusCode == 200 {
 		t.Fatal("path traversal in service name accepted")
+	}
+	// The shared helper services have logs too; anything else is refused.
+	r = do("GET", "/api/logs/registry-mirror?follow=0&tail=10", "", false)
+	if body, _ := io.ReadAll(r.Body); r.StatusCode != 200 || !strings.Contains(string(body), "event: end") {
+		t.Fatalf("registry-mirror logs: %d %s", r.StatusCode, body)
+	}
+	if r := do("GET", "/api/logs/cache-server?follow=0", "", false); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("cache-server is not running in the fake, want 404 got %d", r.StatusCode)
+	}
+	for _, bad := range []string{"dashboard-1", "proxy", "registry-mirror-2", "runner-100"} {
+		if r := do("GET", "/api/logs/"+bad, "", false); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("service %q should be refused with 400, got %d", bad, r.StatusCode)
+		}
 	}
 
 	if r := do("GET", "/api/usage?days=7", "", false); r.StatusCode != 200 {

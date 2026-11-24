@@ -381,12 +381,15 @@ function openTaskStream(id) {
 /* ---------- logs ---------- */
 const LOG_MAX = 5000;
 S.logLines = []; S.logPaused = false; S.logQueue = [];
+const LOG_HELPERS = { 'registry-mirror': 'Docker Hub mirror', 'cache-server': 'Actions cache' };
 function fillLogServices() {
   const sel = $('#log-service'); if (!S.ov) return;
   const opts = [];
   S.ov.pairs.forEach((p) => { if (p.runner) opts.push(p.name); if (p.dind) opts.push(`dind-${p.n}`); });
+  (S.ov.others || []).forEach((c) => { if (c.service in LOG_HELPERS) opts.push(c.service); });
   const cur = S.logService || sel.value || opts[0];
-  const html = opts.map((o) => `<option value="${esc(o)}" ${o === cur ? 'selected' : ''}>${esc(o)}${o.startsWith('dind') ? ' (Docker)' : ''}</option>`).join('');
+  const note = (o) => (o.startsWith('dind') ? ' (Docker)' : LOG_HELPERS[o] ? ` (${LOG_HELPERS[o]})` : '');
+  const html = opts.map((o) => `<option value="${esc(o)}" ${o === cur ? 'selected' : ''}>${esc(o)}${note(o)}</option>`).join('');
   if (sel.dataset.h !== html) { sel.innerHTML = html || '<option value="">no containers</option>'; sel.dataset.h = html; }
   if (S.logService && sel.value !== S.logService && opts.includes(S.logService)) sel.value = S.logService;
 }
