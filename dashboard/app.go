@@ -79,23 +79,49 @@ func (a *App) housekeeping(ctx context.Context) {
 
 // ---- configuration of the runner stack ------------------------------------------------
 
-// configuredRunners reads RUNNERS from the stack's .env (what `./run.sh scale N` set).
-func (a *App) configuredRunners() int {
+// stackEnv reads KEY=VALUE lines from the stack's .env (written by ./run.sh and the user).
+func (a *App) stackEnv() map[string]string {
+	env := map[string]string{}
 	f, err := os.Open(filepath.Join(a.cfg.RunnersDir, ".env"))
 	if err != nil {
-		return 2
+		return env
 	}
 	defer f.Close()
-	n := 2
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "RUNNERS="); ok {
-			if x, err := strconv.Atoi(strings.Trim(v, `"' `)); err == nil {
-				n = x
-			}
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if k, v, ok := strings.Cut(line, "="); ok {
+			env[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
 		}
 	}
-	return n
+	return env
+}
+
+// configuredRunners reads RUNNERS from the stack's .env (what `./run.sh scale N` set).
+func (a *App) configuredRunners() int {
+	if x, err := strconv.Atoi(a.stackEnv()["RUNNERS"]); err == nil {
+		return x
+	}
+	return 2
+}
+
+// MemoryConfig is what ./run.sh uses to size the per-pair memory limits (see calc_limits).
+type MemoryConfig struct {
+	Slots        int    `json:"slots"`
+	RunnerMemory string `json:"runnerMemory,omitempty"`
+	DindMemory   string `json:"dindMemory,omitempty"`
+}
+
+func (a *App) memoryConfig() MemoryConfig {
+	env := a.stackEnv()
+	m := MemoryConfig{Slots: 3, RunnerMemory: env["RUNNER_MEMORY"], DindMemory: env["DIND_MEMORY"]}
+	if x, err := strconv.Atoi(env["MEMORY_SLOTS"]); err == nil && x > 0 {
+		m.Slots = x
+	}
+	return m
 }
 
 var composePairRe = regexp.MustCompile(`(?m)^  runner-(\d+):`)
@@ -254,6 +280,7 @@ type Overview struct {
 	Summary Summary         `json:"summary"`
 	Pairs   []PairView      `json:"pairs"`
 	Others  []ContainerView `json:"others,omitempty"`
+	Memory  MemoryConfig    `json:"memory"`
 	Host    HostStats       `json:"host"`
 	Usage   struct {
 		Today bucket `json:"today"`
@@ -331,6 +358,7 @@ func (a *App) overview(ctx context.Context) *Overview {
 	configured := a.configuredRunners()
 	defined := a.maxPairs()
 	ov.Summary.Defined, ov.Summary.Configured = defined, configured
+	ov.Memory = a.memoryConfig()
 
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

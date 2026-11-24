@@ -352,7 +352,8 @@ func (a *App) handleTaskStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var serviceRe = regexp.MustCompile(`^(runner|dind)-[0-9]{1,2}$`)
+// Runner pairs and the shared helper services of the stack (Docker Hub mirror, Actions cache server).
+var serviceRe = regexp.MustCompile(`^((runner|dind)-[0-9]{1,2}|registry-mirror|cache-server)$`)
 
 func (a *App) handleLogs(w http.ResponseWriter, r *http.Request) {
 	svc := r.PathValue("service")

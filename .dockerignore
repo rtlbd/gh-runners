@@ -1,0 +1,8 @@
+# The runner image only needs image/; keep secrets and unrelated files out of the build context.
+.git
+.github
+.env
+*.log
+dashboard
+scripts
+image/tests

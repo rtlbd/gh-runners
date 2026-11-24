@@ -176,7 +176,7 @@ func (f *fakeDocker) serve(t *testing.T) string {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		var out []Container
-		for _, svc := range []string{"runner-1", "dind-1", "runner-2", "dind-2"} {
+		for _, svc := range []string{"runner-1", "dind-1", "runner-2", "dind-2", "registry-mirror"} {
 			out = append(out, Container{ID: "id-" + svc + "-0123456789", State: f.state[svc], Image: "img",
 				Labels: map[string]string{"com.docker.compose.service": svc, "com.docker.compose.project": "gh-runners"}})
 		}
@@ -294,6 +294,19 @@ func TestHTTPFlow(t *testing.T) {
 	if r := do("GET", "/api/logs/../etc", "", false); r.StatusCode == 200 {
 		t.Fatal("path traversal in service name accepted")
 	}
+	// The shared helper services have logs too; anything else is refused.
+	r = do("GET", "/api/logs/registry-mirror?follow=0&tail=10", "", false)
+	if body, _ := io.ReadAll(r.Body); r.StatusCode != 200 || !strings.Contains(string(body), "event: end") {
+		t.Fatalf("registry-mirror logs: %d %s", r.StatusCode, body)
+	}
+	if r := do("GET", "/api/logs/cache-server?follow=0", "", false); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("cache-server is not running in the fake, want 404 got %d", r.StatusCode)
+	}
+	for _, bad := range []string{"dashboard-1", "proxy", "registry-mirror-2", "runner-100"} {
+		if r := do("GET", "/api/logs/"+bad, "", false); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("service %q should be refused with 400, got %d", bad, r.StatusCode)
+		}
+	}
 
 	if r := do("GET", "/api/usage?days=7", "", false); r.StatusCode != 200 {
 		t.Fatalf("usage: %d", r.StatusCode)
@@ -371,5 +384,28 @@ func TestScaleTaskStreamsRunShOutput(t *testing.T) {
 	s := string(body)
 	if !strings.Contains(s, `"scaling to 3 in project gh-runners"`) || !strings.Contains(s, `"done"`) || !strings.Contains(s, `"ok":true`) {
 		t.Fatalf("task stream: %s", s)
+	}
+}
+
+func TestStackEnvAndMemoryConfig(t *testing.T) {
+	dir := t.TempDir()
+	app := &App{cfg: Config{RunnersDir: dir}}
+	if got := app.memoryConfig(); got.Slots != 3 || got.DindMemory != "" || app.configuredRunners() != 2 {
+		t.Fatalf("defaults without .env: %+v runners=%d", got, app.configuredRunners())
+	}
+	env := "# comment\nORG_NAME=x\nRUNNERS=7\nMEMORY_SLOTS=4\nDIND_MEMORY=\"6g\"\n  RUNNER_MEMORY = '2g'\nBROKEN LINE\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := app.memoryConfig()
+	if got.Slots != 4 || got.DindMemory != "6g" || got.RunnerMemory != "2g" {
+		t.Fatalf("memory config: %+v", got)
+	}
+	if n := app.configuredRunners(); n != 7 {
+		t.Fatalf("RUNNERS: %d", n)
+	}
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("MEMORY_SLOTS=0\nRUNNERS=abc\n"), 0o600)
+	if got := app.memoryConfig(); got.Slots != 3 || app.configuredRunners() != 2 {
+		t.Fatalf("invalid values must fall back to defaults: %+v", got)
 	}
 }

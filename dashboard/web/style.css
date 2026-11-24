@@ -250,8 +250,8 @@ main { padding: 16px; padding-bottom: calc(var(--nav-h) + 24px + env(safe-area-i
 .stepper { display: flex; align-items: center; gap: 10px; }
 .stepper .count { font-size: 34px; font-weight: 800; min-width: 54px; text-align: center; letter-spacing: -1px; }
 .stepper .icon-btn { width: 44px; height: 44px; font-size: 22px; }
-.dots { display: flex; gap: 6px; margin-top: 4px; }
-.dots span { width: 22px; height: 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); }
+.dots { display: flex; gap: 4px; margin-top: 4px; max-width: 280px; }
+.dots span { flex: 1 1 0; min-width: 6px; max-width: 22px; height: 8px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--border); }
 .dots span.on { background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-color: transparent; }
 .console {
   background: var(--log-bg); color: var(--log-text); font: 12px/1.5 var(--mono); border-radius: var(--radius-sm);

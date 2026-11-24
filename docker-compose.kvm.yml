@@ -16,3 +16,18 @@ services:
   runner-5:
     devices:
       - /dev/kvm:/dev/kvm
+  runner-6:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-7:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-8:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-9:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-10:
+    devices:
+      - /dev/kvm:/dev/kvm

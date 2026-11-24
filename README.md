@@ -65,12 +65,13 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | Command | Description |
 |---|---|
 | `./run.sh` | Configure (first run), build and start (`RUNNERS` pairs, default 2) |
-| `./run.sh scale N` | Run **N runners at the same time** (1-5); remembered in `.env` |
+| `./run.sh scale N` | Run **N runners at the same time** (1-10); remembered in `.env` |
 | `./run.sh status` | Show the configured runner count and container state |
 | `./run.sh logs` | Follow logs |
 | `./run.sh update` | Pull newer base images, rebuild, restart |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
 | `./run.sh dashboard` | Start the web dashboard (see *Dashboard*); also `passwd`, `status`, `logs`, `down` |
+| `./run.sh cache` | Show the Docker Hub mirror, cache server and shared tool cache (see *Caches*) |
 | `./run.sh usage` | How long the runners worked, per job, repository and runner (see *Usage report*) |
 | `./run.sh cleanup` | Free disk space used by the DinD build caches now |
 | `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
@@ -96,16 +97,20 @@ Set in `.env` (see `.env.example`):
 | `ORG_PAT` | — (required) | Access token used to register runners |
 | `RUNNER_GROUP` | `docker-runners` | Runner group to join |
 | `RUNNER_LABEL` | `docker-runner` | Additional runner label |
-| `RUNNERS` | `2` | Runners working at the same time (1-5), set by `./run.sh scale N` |
+| `RUNNERS` | `2` | Runners working at the same time (1-10), set by `./run.sh scale N` |
 | `RUNNER_CPUS` / `RUNNER_MEMORY` | `4` / auto | Limits per runner container |
 | `DIND_CPUS` / `DIND_MEMORY` | `4` / auto | Limits per DinD daemon |
+| `MEMORY_SLOTS` | `3` | Automatic memory limits are sized for this many jobs at full size (see *Scaling*) |
+| `REGISTRY_MIRROR` | `1` | Docker Hub pull-through cache; `0` turns it off (see *Caches*) |
+| `CACHE_SERVER` | `0` | `1` starts a local GitHub Actions cache and patches the runner (see *Caches*) |
+| `SHARED_TOOLCACHE` | `1` | Share Go/Node/Python/... installs between runners; `0` turns it off |
 
 ## Dashboard
 
 A mobile-friendly web dashboard (Go + SQLite, single container) for the whole stack:
 
 - **Runners at a glance:** how many exist, run, are busy, idle or stopped, which job each one is running and for how long, its GitHub status and labels, CPU and memory of every runner and Docker daemon, uptime and restarts.
-- **Control:** start, stop, restart or re-register a runner; **scale** to 1-5 with live output; run disk cleanup or rebuild & update. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
+- **Control:** start, stop, restart or re-register a runner; **scale** to 1-10 with live output; run disk cleanup or rebuild & update. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
 - **Live logs** of any runner or Docker daemon, with filter, pause, timestamps, wrap and download.
 - **Minutes:** job time per repository for today, yesterday, this and last month, any range and all time, a daily chart and a monthly chart stacked by repository, the slowest jobs, minutes per runner, recent jobs with links, CSV export. Jobs are copied from GitHub into SQLite, so history outlives GitHub's own retention.
 - **Server:** CPU load, memory and disk of the host.
@@ -142,14 +147,55 @@ It reads job timings from the GitHub API, so it needs `USAGE_TOKEN` in `.env`: a
 
 ```bash
 ./run.sh scale 3      # 3 jobs at the same time
-./run.sh scale 5      # up to 5
+./run.sh scale 10     # up to 10
 ```
 
 Each runner takes one job at a time, so `N` runners = `N` concurrent jobs; the rest queue. `scale` starts the missing pairs, removes the surplus ones (their caches stay in Docker volumes) and waits until all runners are online.
 
 **KVM (Android emulator, QEMU/KVM jobs).** If the host has `/dev/kvm`, `./run.sh` passes it into every runner container (via `docker-compose.kvm.yml`) and remembers that as `KVM=1` in `.env`; `KVM=0` turns it off. Check the host with `ls -l /dev/kvm` and `sudo apt install cpu-checker && kvm-ok`. If it is missing, enable VT-x/AMD-V in the BIOS (`sudo modprobe kvm_intel` or `kvm_amd`), or, when this machine is itself a VM, enable nested virtualization on the hypervisor (host CPU passthrough). Run `./run.sh up` once on the host after pulling: that creates the runners with the device (running jobs are interrupted) and stores the setting, so scaling from the dashboard keeps it.
 
-**Memory is shared.** Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` gives the pairs 85% of the host RAM, split between them (60% DinD, 40% runner, because image builds run inside the DinD daemon; caps 6 GB and 4 GB), so a busy stack cannot starve other workloads on the machine. More runners therefore means less memory per job: on an 11 GB host, 3 runners get about 1.3 GB (runner) + 2 GB (DinD) each, 5 runners only about 0.8 GB + 1.2 GB, which is enough for linting and small test suites but not for Rust or QEMU image builds or `go test -race`; those get OOM-killed (`dmesg -T | grep -i oom`). Limits are ceilings, not reservations: for build-heavy repositories set for example `DIND_MEMORY=6g` and `RUNNER_MEMORY=2g` in `.env` and keep the runner count at 3 or fewer. The script warns when a DinD daemon would get less than 2 GB.
+**Memory.** Limits are ceilings, not reservations: an idle pair uses a few hundred MB, and a job only takes what it needs up to its limit. Unless `RUNNER_MEMORY` / `DIND_MEMORY` are set in `.env`, `./run.sh` splits 85% of the host RAM into `MEMORY_SLOTS` (default 3) equal shares and gives every pair one share (60% DinD, 40% runner, because image builds run inside the DinD daemon; caps 6 GB and 4 GB). On an 11 GB host that is about 1.3 GB (runner) + 2 GB (DinD) per pair, whether 3 or 10 runners are configured, so adding runners does not make every job smaller. With more runners than slots the limits overlap; if more than `MEMORY_SLOTS` jobs need their full share at the same moment, the kernel OOM-kills the largest process (normally the hungriest job; check with `dmesg -T | grep -i oom`). Lower `MEMORY_SLOTS` for bigger limits, raise it for a stricter guarantee, or set `DIND_MEMORY` / `RUNNER_MEMORY` explicitly. CPU limits (`RUNNER_CPUS`, `DIND_CPUS`) are also ceilings: idle cores are shared by whoever is busy.
+
+**Disk.** Every pair keeps its own Docker cache, so 10 runners can use up to twice the disk of 5. The daily cleanup (`./run.sh cron install`) and the Docker Hub mirror keep that in check.
+
+## Caches
+
+Ephemeral runners start every job with an empty disk; three optional caches fix that. They are shared by all runner pairs, but the pairs still cannot reach each other: each pair only sees the shared services on its own network.
+
+### Docker Hub mirror (on by default)
+
+A `registry:3.0.0` container (`registry-mirror`) caches Docker Hub images. Every DinD daemon pulls through it first and falls back to Docker Hub if the mirror is down, so a failure never blocks a job. Layers are dropped seven days after they were stored (`REGISTRY_MIRROR_TTL`). The daily cleanup empties the DinD caches, and the mirror makes pulling the same images again fast.
+
+- Set `DOCKERHUB_USER` and `DOCKERHUB_TOKEN` (an access token) in `.env` to pull with your own, higher rate limit.
+- It covers `docker pull`, `docker run`, `docker build` with the default builder and Compose, for images from Docker Hub. It does not cover other registries (ghcr.io, quay.io, ...), and not BuildKit's `docker-container` driver, which `docker/setup-buildx-action` uses: BuildKit resolves base images itself.
+- `REGISTRY_MIRROR=0` stops the container; the daemons then fall back to Docker Hub with a warning in their logs.
+
+### Local GitHub Actions cache (opt-in)
+
+With `CACHE_SERVER=1` a [github-actions-cache-server](https://github.com/falcondev-oss/github-actions-cache-server) (pinned version) stores `actions/cache`, `setup-*` caches and BuildKit `type=gha` caches on this machine instead of GitHub's cloud, at LAN speed. Workflows do not change. Every cache is scoped to its repository by the job's verified token. Entries unused for `CACHE_SERVER_DAYS` (14) are deleted, and the least recently used ones go first when the total passes `CACHE_SERVER_MAX_GB` (20).
+
+```bash
+echo 'CACHE_SERVER=1' >> .env
+./run.sh up          # recreates the runners: do it when no job is running
+./run.sh cache       # "runner binary: patched", both services reachable
+```
+
+Read this before turning it on, because it is not a supported GitHub feature:
+
+- The runner overwrites the cache URL for every job. The image therefore renames that string inside `Runner.Worker.dll` at container start (`image/patch-runner.py`, same length, reversible, checked in CI) and sets `ACTIONS_RESULTS_URL` itself. It works on whatever runner version the image contains, also after an update. If a future runner can no longer be patched, the start log says so and caches keep going to GitHub.
+- **Auto-update is switched off** for the runner (an update would restore the stock binary and silently send caches back to GitHub). GitHub stops sending jobs to a runner that is more than about 30 days behind, so run `./run.sh update` at least monthly, at a quiet time.
+- Artifacts (`upload-artifact`) and the other results APIs go through the cache server, which forwards them to GitHub. While the server is down those steps fail; it restarts automatically.
+- Jobs that run inside `container:` or Docker container actions may not see the cache URL (the patched runner exports it only to its own environment) and the cache server is not resolvable from such containers. Try your workflows first. `CACHE_SERVER=0` plus `./run.sh up` returns to GitHub's cache.
+- A cache hit proves it works: `./run.sh cache` shows `cache_requests_total` growing after a job that uses a cache step. A misconfigured runner falls back to GitHub's cache without an error.
+- Only run mutually trusted workflows on these runners (never fork pull requests), as with any self-hosted runner.
+
+### Shared tool cache (on by default)
+
+`setup-go`, `setup-node`, `setup-python` and friends install tool versions into `/opt/hostedtoolcache` on every runner. Without sharing, every runner downloads a new version itself. A runner hook now publishes the versions a job installed to a shared volume (`toolcache`) and the next job on any runner copies the ones it lacks before it starts (`image/toolcache-sync.sh`).
+
+- Every runner keeps its own copy and the volume is only a store between jobs, so nothing changes under a running job. (Sharing the directory live would let one runner delete a version another is using, because the actions rewrite a version directory while installing.) Entries are published atomically and never modified.
+- It uses disk once in the volume plus once per runner, and never fails a job. Reset it with `docker volume rm <project>_toolcache` while the stack is down; `SHARED_TOOLCACHE=0` turns it off.
+- A job can add a tool directory that later jobs on any runner then use, the same trust boundary as a runner's own cache that already persists between jobs.
 
 ## Security considerations
 
