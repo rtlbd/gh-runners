@@ -208,8 +208,29 @@ wait_ready() {
   echo "Runners not all online yet; check './run.sh logs'." >&2
 }
 
+# Pass /dev/kvm to the runners (Android emulator, QEMU/KVM jobs) when the host has it.
+# KVM=auto (default) turns it on if /dev/kvm exists and remembers that in .env: the dashboard
+# container also runs this script and cannot see the host's /dev/kvm. KVM=0 turns it off.
+kvm_setup() {
+  local want="${KVM:-auto}" in_container=0
+  [[ -f /.dockerenv ]] && in_container=1
+  case "$want" in
+    0) return 0 ;;
+    1) if (( ! in_container )) && [[ ! -c /dev/kvm ]]; then
+         echo "warning: KVM=1 but /dev/kvm is missing on this host; starting the runners without it." >&2
+         echo "         Enable VT-x/AMD-V in the BIOS, or nested virtualization if this machine is a VM." >&2
+         return 0
+       fi ;;
+    auto) if (( ! in_container )) && [[ -c /dev/kvm ]]; then set_env KVM 1; else return 0; fi ;;
+    *) die "KVM must be auto, 1 or 0 (got '${want}')" ;;
+  esac
+  export COMPOSE_FILE="docker-compose.yml:docker-compose.kvm.yml"
+  echo "KVM: /dev/kvm is passed to the runners"
+}
+
 start() {
   local mode="$1" n="$RUNNERS"
+  kvm_setup
   [[ -n "${DIND_MEMORY:-}" ]] && export DIND_MEMORY_SET_BY_USER=1
   calc_limits "$n"
   local surplus

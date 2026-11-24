@@ -20,6 +20,7 @@ jobs:
       - name: Validate compose files
         run: |
           ORG_NAME=example ORG_PAT=dummy docker compose config --quiet
+          COMPOSE_FILE=docker-compose.yml:docker-compose.kvm.yml ORG_NAME=example ORG_PAT=dummy docker compose config --quiet
           touch .env && docker compose --env-file .env -f dashboard/docker-compose.yml config --quiet
 
       - name: Build runner image
