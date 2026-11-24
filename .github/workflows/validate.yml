@@ -64,7 +64,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: dashboard/go.mod
-          cache-dependency-path: dashboard/go.sum
+          # The restore from GitHub's cache (~500 MB) is slower than the downloads it saves on a
+          # home connection and often fails half-way; `go mod download` takes about a minute.
+          cache: false
 
       - name: Vet and test
         run: |
