@@ -313,3 +313,42 @@ func parseJobState(lines []LogLine) JobState {
 	}
 	return st
 }
+
+// DockerEvent is one entry of the Engine's event stream.
+type DockerEvent struct {
+	Action   string `json:"Action"`
+	TimeNano int64  `json:"timeNano"`
+	Actor    struct {
+		ID         string            `json:"ID"`
+		Attributes map[string]string `json:"Attributes"`
+	} `json:"Actor"`
+}
+
+// Events returns the container events of the project between two points in time. With an
+// "until" in the past the Engine sends what happened and closes the stream.
+func (d *Docker) Events(ctx context.Context, since, until time.Time, actions ...string) ([]DockerEvent, error) {
+	filters, _ := json.Marshal(map[string][]string{
+		"type":  {"container"},
+		"event": actions,
+		"label": {"com.docker.compose.project=" + d.project},
+	})
+	resp, err := d.req(ctx, d.hc, http.MethodGet, "/events", url.Values{
+		"since": {fmt.Sprint(since.Unix())}, "until": {fmt.Sprint(until.Unix())}, "filters": {string(filters)},
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var out []DockerEvent
+	dec := json.NewDecoder(resp.Body)
+	for {
+		var ev DockerEvent
+		if err := dec.Decode(&ev); err != nil {
+			if errors.Is(err, io.EOF) {
+				return out, nil
+			}
+			return out, err
+		}
+		out = append(out, ev)
+	}
+}

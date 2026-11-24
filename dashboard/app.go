@@ -24,6 +24,8 @@ type App struct {
 	docker    *Docker
 	gh        *GitHub
 	collector *Collector
+	alerts    *Alerts
+	backups   *Backups
 	tasks     *Tasks
 	limiter   *Limiter
 	loc       *time.Location
@@ -60,6 +62,8 @@ func newApp(cfg Config, db *sql.DB) *App {
 		jobStates: map[string]cached[JobState]{},
 	}
 	a.collector = &Collector{app: a, kick: make(chan struct{}, 1)}
+	a.alerts = newAlerts(a, cfg.Alerts)
+	a.backups = &Backups{app: a}
 	return a
 }
 
@@ -281,8 +285,11 @@ type Overview struct {
 	Pairs   []PairView      `json:"pairs"`
 	Others  []ContainerView `json:"others,omitempty"`
 	Memory  MemoryConfig    `json:"memory"`
-	Host    HostStats       `json:"host"`
-	Usage   struct {
+	Alerts  []ActiveAlert   `json:"alerts"`
+	// StuckHours: a job running longer than this is flagged (0 = off).
+	StuckHours float64   `json:"stuckHours"`
+	Host       HostStats `json:"host"`
+	Usage      struct {
 		Today bucket `json:"today"`
 		Month bucket `json:"month"`
 		All   bucket `json:"all"`
@@ -359,6 +366,7 @@ func (a *App) overview(ctx context.Context) *Overview {
 	defined := a.maxPairs()
 	ov.Summary.Defined, ov.Summary.Configured = defined, configured
 	ov.Memory = a.memoryConfig()
+	ov.StuckHours = a.cfg.Alerts.StuckAfter.Hours()
 
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

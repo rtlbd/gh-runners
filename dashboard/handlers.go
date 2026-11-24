@@ -46,6 +46,7 @@ func (a *App) routes() http.Handler {
 
 	mux.HandleFunc("GET /api/overview", a.requireAuth(a.handleOverview))
 	mux.HandleFunc("POST /api/pairs/{n}/{action}", a.requireAuth(a.handlePairAction))
+	mux.HandleFunc("POST /api/pairs/{n}/cancel-run", a.requireAuth(a.handleCancelRun))
 	mux.HandleFunc("POST /api/scale", a.requireAuth(a.handleScale))
 	mux.HandleFunc("POST /api/maintenance/{op}", a.requireAuth(a.handleMaintenance))
 	mux.HandleFunc("GET /api/task", a.requireAuth(a.handleTask))
@@ -56,6 +57,10 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/usage.csv", a.requireAuth(a.handleUsageCSV))
 	mux.HandleFunc("POST /api/usage/sync", a.requireAuth(a.handleUsageSync))
 	mux.HandleFunc("GET /api/audit", a.requireAuth(a.handleAudit))
+	mux.HandleFunc("GET /api/alerts", a.requireAuth(a.handleAlerts))
+	mux.HandleFunc("POST /api/alerts/test", a.requireAuth(a.handleAlertTest))
+	mux.HandleFunc("GET /api/backups", a.requireAuth(a.handleBackups))
+	mux.HandleFunc("POST /api/backups", a.requireAuth(a.handleBackupNow))
 
 	notFound := func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "not found") }
 	mux.HandleFunc("GET /api/", notFound)
@@ -153,7 +158,9 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 // ---- runners ----------------------------------------------------------------------------
 
 func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.overview(r.Context()))
+	ov := a.overview(r.Context())
+	ov.Alerts = a.alerts.Active()
+	writeJSON(w, http.StatusOK, ov)
 }
 
 func (a *App) findContainers(ctx context.Context) (map[string]Container, error) {
@@ -442,7 +449,12 @@ func (a *App) handleUsage(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"usage": u, "collector": a.collector.Status()})
+	sv, err := computeSavings(a.db, time.Now(), a.loc, a.cfg.HostedRate, a.cfg.USDToBDT)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"usage": u, "savings": sv, "collector": a.collector.Status()})
 }
 
 func (a *App) handleUsageCSV(w http.ResponseWriter, r *http.Request) {

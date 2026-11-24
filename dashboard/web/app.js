@@ -178,6 +178,7 @@ async function refreshOverview() {
 /* ---------- overview ---------- */
 function alerts(ov) {
   let h = '';
+  (ov.alerts || []).forEach((a) => { h += `<div class="alert bad"><div class="grow"><strong>${esc(a.title)}</strong><div class="alert-text">${esc(a.text)}</div></div><span class="muted nowrap">${ago(a.since * 1000)}</span></div>`; });
   if (ov.dockerError) h += `<div class="alert bad"><strong>Docker</strong><div class="grow">${esc(ov.dockerError)}</div></div>`;
   if (ov.githubError) h += `<div class="alert warn"><strong>GitHub</strong><div class="grow">${esc(ov.githubError)}</div></div>`;
   if (ov.task && !ov.task.done) h += `<div class="alert info"><strong>Running</strong><div class="grow">${esc(taskTitle(ov.task))} · started ${ago(ov.task.started)} by ${esc(ov.task.user)}</div><a href="#runners">View</a></div>`;
@@ -246,8 +247,9 @@ function runnerCard(p) {
       <div class="muted" style="font-size:13px">${p.configured ? 'Configured but no container. Apply the scale again to create it.' : `Scale to ${p.n} or more to add this runner.`}</div></div>`;
   }
   const j = p.job || {};
+  const long = !!(S.ov.stuckHours > 0 && j.current && validTime(j.currentFrom) && (Date.now() - new Date(j.currentFrom)) / 3600e3 >= S.ov.stuckHours);
   const job = j.current
-    ? `<div class="job active"><span class="muted">Running job</span><span class="name">${esc(j.current)}</span><span>for <strong data-since="${esc(j.currentFrom)}"></strong></span></div>`
+    ? `<div class="job active"><span class="muted">Running job${long ? ' <span class="pill warn">long-running</span>' : ''}</span><span class="name">${esc(j.current)}</span><span>for <strong data-since="${esc(j.currentFrom)}"></strong></span></div>`
     : j.last ? `<div class="job"><span class="muted">Last job · ${ago(j.lastAt)}</span><span class="name">${esc(j.last)}</span><span><span class="pill ${(j.lastResult || '').toLowerCase() === 'succeeded' ? 'success' : 'failure'}">${esc(j.lastResult)}</span></span></div>`
       : `<div class="job"><span class="muted">${p.state === 'idle' ? 'Waiting for a job' : 'No job yet'}</span></div>`;
   const gh = p.github ? `<div class="ctr"><span class="k">GitHub</span><span><span class="pill ${p.github.status}">${esc(p.github.status)}</span> <span class="labels">${(p.github.labels || []).map((l) => `<span>${esc(l)}</span>`).join('')}</span></span></div>` : '';
@@ -257,6 +259,7 @@ function runnerCard(p) {
     ${job}
     <div class="ctrs">${gh}${ctrBlock('Runner', p.runner)}${ctrBlock('Docker', p.dind)}</div>
     <div class="actions">
+      ${p.state === 'busy' && j.current ? `<button class="btn sm ${long ? 'danger' : ''}" data-cancel="${p.n}" data-force="${long ? 1 : 0}" title="Cancel the GitHub Actions run this job belongs to">${long ? 'Force cancel' : 'Cancel run'}</button>` : ''}
       ${running ? `<button class="btn sm danger" data-act="stop" data-n="${p.n}">Stop</button>` : `<button class="btn sm good" data-act="start" data-n="${p.n}">Start</button>`}
       <button class="btn sm" data-act="restart" data-n="${p.n}">Restart</button>
       <button class="btn sm" data-act="restart-runner" data-n="${p.n}" title="Restart only the runner, keep Docker cache warm">Re-register</button>
@@ -341,6 +344,19 @@ $('#tab-runners').addEventListener('click', async (e) => {
   }
   if (b.id === 'op-update') {
     if (await confirmBox('Rebuild and update?', 'Pulls newer base images, rebuilds the runner image and restarts every runner. <strong>Running jobs are cancelled.</strong>', 'Rebuild', true)) runTask('/api/maintenance/update');
+    return;
+  }
+  if (b.dataset.cancel) {
+    const n = b.dataset.cancel, force = b.dataset.force === '1', p = ov.pairs.find((x) => String(x.n) === n);
+    const job = (p && p.job && p.job.current) || 'the job';
+    const ok = await confirmBox(`${force ? 'Force cancel' : 'Cancel'} the run on ${p.name}?`,
+      `This cancels the <strong>whole GitHub Actions run</strong> that “${esc(job)}” belongs to, including its jobs on other runners.${force ? ' Force cancel skips <code>always()</code> steps; use it for a run that ignores a normal cancel.' : ''} It needs a token with <code>Actions: Read and write</code> (<code>CANCEL_TOKEN</code> in .env).`,
+      force ? 'Force cancel' : 'Cancel run', true);
+    if (!ok) return;
+    b.disabled = true; b.textContent = '…';
+    try { const r = await api(`/api/pairs/${n}/cancel-run`, { method: 'POST', body: { force } }); toast(`Cancel sent: ${r.repo}, run ${r.runId}`, 'ok'); }
+    catch (err) { toast(err.message, 'bad', 9000); }
+    refreshOverview();
     return;
   }
   const act = b.dataset.act, n = b.dataset.n;
@@ -550,6 +566,30 @@ function niceStep(x) { const p = 10 ** Math.floor(Math.log10(Math.max(x, 1e-9)))
 function bucketKpi(label, b, cls = '') {
   return kpi(label, `${fmtMin(b.seconds)}<small>min</small>`, `${b.jobs} jobs${b.failed ? ` · ${b.failed} failed` : ''} · ${b.billed} billed-min`, cls);
 }
+const usd = (v) => `$${v.toFixed(2)}`;
+const money = (m, sv) => (sv.usdToBdt ? `৳${Math.round(m.usd * sv.usdToBdt).toLocaleString()}` : usd(m.usd));
+const moneySub = (m, sv) => `${m.minutes.toLocaleString()} min${sv.usdToBdt ? ` · ${usd(m.usd)}` : ''}`;
+function savingsHtml(sv) {
+  if (!sv) return '';
+  const rows = sv.byRepo.filter((r) => r.all.minutes > 0 || !r.private);
+  return `<div class="section-title"><h2>Saved vs GitHub-hosted</h2><span class="muted">≈ $${sv.rateUsd}/min list price</span></div>
+    <div class="kpis">
+      ${kpi('This month', money(sv.month, sv), moneySub(sv.month, sv), 'k-ok')}
+      ${kpi('Last month', money(sv.lastMonth, sv), moneySub(sv.lastMonth, sv))}
+      ${kpi('All time', money(sv.all, sv), moneySub(sv.all, sv), 'k-warn')}
+    </div>
+    <div class="panel" style="margin-top:12px"><div class="table-wrap"><table>
+      <thead><tr><th>Repository</th><th class="num">This month</th><th class="num">All time</th></tr></thead>
+      <tbody>${rows.map((r) => r.private
+        ? `<tr><td>${esc(r.repo)}${r.known ? '' : ' <span class="muted" title="Visibility not known yet; counted as private">?</span>'}</td><td class="num">${money(r.month, sv)}<div class="sub-num">${r.month.minutes.toLocaleString()} min</div></td><td class="num"><strong>${money(r.all, sv)}</strong><div class="sub-num">${r.all.minutes.toLocaleString()} min</div></td></tr>`
+        : `<tr><td>${esc(r.repo)} <span class="pill online">public</span></td><td class="muted" colspan="2">free, saves nothing</td></tr>`).join('')}
+      <tr><td><strong>Total</strong></td><td class="num"><strong>${money(sv.month, sv)}</strong><div class="sub-num">${sv.month.minutes.toLocaleString()} min</div></td><td class="num"><strong>${money(sv.all, sv)}</strong><div class="sub-num">${sv.all.minutes.toLocaleString()} min</div></td></tr>
+      </tbody></table></div>
+      <details style="margin-top:10px"><summary class="muted" style="cursor:pointer">Per month</summary>
+        <div class="table-wrap"><table><thead><tr><th>Month</th><th class="num">Minutes</th><th class="num">Saved</th></tr></thead>
+        <tbody>${[...sv.byMonth].reverse().map((m) => `<tr><td>${esc(m.label)}</td><td class="num">${m.minutes.toLocaleString()}</td><td class="num">${money(m, sv)}</td></tr>`).join('')}</tbody></table></div></details>
+      <div class="muted" style="font-size:12px;margin-top:8px">An estimate: every job rounded up to whole minutes × the Linux 2-core price (<code>HOSTED_RATE_USD</code>)${sv.usdToBdt ? `, at 1 USD = ${sv.usdToBdt} BDT (<code>USD_TO_BDT</code>)` : ''}. Public repositories are free on GitHub-hosted runners (${sv.publicMinutes.toLocaleString()} min here), and free minutes included in your plan are not subtracted.</div></div>`;
+}
 function renderUsage() {
   const { usage: u, collector: c } = S.usage;
   const colors = repoColors(u);
@@ -579,6 +619,7 @@ function renderUsage() {
       ${bucketKpi('All time', u.all, 'k-warn')}
     </div>
     ${!u.all.jobs ? `<div class="panel" style="margin-top:12px"><div class="empty"><strong>No jobs recorded yet</strong>${c.enabled ? 'The first sync can take a minute.' : 'Give the dashboard a token with <code>Actions: Read-only</code> (<code>USAGE_TOKEN</code> in .env, or add that permission to <code>ORG_PAT</code>) and restart it.'}</div></div>` : `
+    ${savingsHtml(S.usage.savings)}
     <div class="section-title"><h2>Minutes per day</h2><span class="muted">${fmtMin(u.range.seconds)} min in ${u.days} days</span></div>
     <div class="panel"><div class="chart" id="chart-daily"></div><div class="legend">${legend}</div></div>
     <div class="section-title"><h2>Per repository</h2></div>
@@ -631,9 +672,14 @@ let resizeT; addEventListener('resize', () => { clearTimeout(resizeT); resizeT =
 async function loadAudit() {
   const el = $('#tab-activity');
   try {
-    const list = await api('/api/audit');
+    const [list, al] = await Promise.all([api('/api/audit'), api('/api/alerts').catch(() => null)]);
+    const ICON = { alert: '🔴', resolved: '✅', event: '⚠️', test: '🔔' };
+    const alertsHtml = al && al.history.length ? `<div class="section-title"><h2>Alerts</h2><span class="muted">${al.channels.length ? 'sent to ' + esc(al.channels.join(', ')) : 'dashboard only'}</span></div>
+      <div class="panel"><div class="timeline">${al.history.slice(0, 40).map((a) => `<div class="ev"><span>${ICON[a.kind] || '•'}</span>
+        <div class="what"><strong>${esc(a.title)}</strong>${a.text ? `<div class="muted">${esc(a.text)}</div>` : ''}${a.error ? `<div style="color:var(--bad)">not delivered: ${esc(a.error)}</div>` : ''}</div>
+        <span class="muted nowrap" title="${new Date(a.at * 1000).toLocaleString()}">${ago(a.at * 1000)}</span></div>`).join('')}</div></div>` : '';
     const kind = (e) => /failed/.test(e.action) || (e.result && e.result !== 'ok' && e.result !== 'started') ? 'bad' : /login/.test(e.action) ? '' : e.result === 'started' ? 'warn' : 'ok';
-    el.innerHTML = `<div class="section-title"><h2>Activity</h2><button class="btn sm" id="audit-refresh">Refresh</button></div>
+    el.innerHTML = `${alertsHtml}<div class="section-title"><h2>Activity</h2><button class="btn sm" id="audit-refresh">Refresh</button></div>
       <div class="panel"><div class="timeline">${list.map((e) => `<div class="ev"><i class="${kind(e)}"></i>
         <div class="what"><strong>${esc(e.user || '?')}</strong> · ${esc(e.action)} ${e.target ? `<span class="muted">${esc(e.target)}</span>` : ''}${e.result && e.result !== 'ok' && e.result !== 'started' ? `<div class="muted" style="color:var(--bad)">${esc(e.result)}</div>` : ''}</div>
         <span class="muted nowrap" title="${new Date(e.at * 1000).toLocaleString()}">${ago(e.at * 1000)}</span></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</div></div>`;
@@ -642,10 +688,45 @@ async function loadAudit() {
 $('#tab-activity').addEventListener('click', (e) => { if (e.target.id === 'audit-refresh') loadAudit(); });
 
 /* ---------- settings ---------- */
+function alertsPanel(al) {
+  if (!al) return '';
+  const st = al.settings, has = al.channels.length > 0;
+  const chip = (name) => `<span class="pill ${al.channels.includes(name) ? 'online' : 'absent'}">${name}${al.channels.includes(name) ? '' : ' · not set'}</span>`;
+  return `<div class="section-title"><h2>Alerts</h2></div>
+    <div class="panel">
+      <div class="btn-group" style="margin-bottom:10px">${chip('telegram')} ${chip('discord')} ${chip('webhook')}</div>
+      ${has ? '' : '<p class="muted" style="margin-top:0">No channel is set up, so problems only show in the dashboard. Add <code>TELEGRAM_BOT_TOKEN</code> and <code>TELEGRAM_CHAT_ID</code> (or <code>DISCORD_WEBHOOK_URL</code>, <code>ALERT_WEBHOOK_URL</code>) to .env and run <code>./run.sh dashboard</code> again.</p>'}
+      <dl class="kv">
+        <dt>Runner down</dt><dd>not running, or not connected to GitHub, for ${st.offlineMinutes} min</dd>
+        <dt>Stuck job</dt><dd>${st.stuckHours > 0 ? `busy for more than ${st.stuckHours} h` : 'off'}</dd>
+        <dt>Disk</dt><dd>${st.diskPercent > 0 ? `Docker disk at ${st.diskPercent}% or more` : 'off'}</dd>
+        <dt>Failing job</dt><dd>${st.failStreak} failed runs in a row, the last within ${st.failWindowHours} h</dd>
+        <dt>Out of memory</dt><dd>a container's memory limit killed a process</dd>
+        <dt>Reminder</dt><dd>${st.repeatHours > 0 ? `every ${st.repeatHours} h while a problem lasts` : 'off'}${st.resolved ? ' · tells you when it is over' : ''}</dd>
+      </dl>
+      <div class="btn-group"><button class="btn" id="alert-test" ${has ? '' : 'disabled'}>Send test alert</button></div>
+    </div>`;
+}
+function backupsPanel(bk) {
+  if (!bk) return '';
+  const l = bk.last && bk.last.at ? bk.last : null;
+  return `<div class="section-title"><h2>Backups</h2></div>
+    <div class="panel">
+      <dl class="kv">
+        <dt>Schedule</dt><dd>${bk.enabled ? `daily at ${esc(bk.at)} · keeps the last ${bk.keep}` : 'off (BACKUP_AT=off)'}</dd>
+        <dt>Telegram</dt><dd>${bk.telegram ? 'a copy is sent after every backup (job history and activity; no passwords)' : '<span class="muted">not set up (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)</span>'}</dd>
+        <dt>Last backup</dt><dd>${l ? `${ago(l.at * 1000)} · <span class="mono">${esc(l.name)}</span>${l.telegram === 'sent' ? ' · sent to Telegram' : l.telegram === 'not configured' ? '' : ` · <span style="color:var(--bad)">Telegram: ${esc(l.telegram)}</span>`}` : 'none yet'}</dd>
+      </dl>
+      ${bk.list.length ? `<div class="table-wrap"><table><thead><tr><th>File (in the dashboard's data volume)</th><th class="num">Size</th><th class="num">Taken</th></tr></thead>
+        <tbody>${bk.list.map((f) => `<tr><td class="mono">${esc(f.name)}</td><td class="num">${fmtBytes(f.size)}</td><td class="num">${ago(f.at * 1000)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <div class="btn-group" style="margin-top:10px"><button class="btn" id="backup-now">Back up now</button></div>
+    </div>`;
+}
 async function renderSettings() {
   try { S.me = await api('/api/me'); } catch { return; }
+  const [al, bk] = await Promise.all([api('/api/alerts').catch(() => null), api('/api/backups').catch(() => null)]);
   const m = S.me, ov = S.ov || {}, c = m.usage;
-  $('#tab-settings').innerHTML = `
+  $('#tab-settings').innerHTML = alertsPanel(al) + backupsPanel(bk) + `
     <div class="section-title"><h2>Account</h2></div>
     <div class="panel"><p style="margin-top:0">Signed in as <strong>${esc(m.user.name)}</strong></p>
       <form class="form" id="pw-form">
@@ -674,7 +755,18 @@ $('#tab-settings').addEventListener('submit', async (e) => {
   try { await api('/api/password', { method: 'POST', body: { current: f.current.value, new: f.new.value } }); f.reset(); toast('Password changed. Other sessions were signed out.', 'ok'); }
   catch (err) { $('#pw-error').textContent = err.message; }
 });
-$('#tab-settings').addEventListener('click', (e) => { if (e.target.id === 'logout-2') $('#logout-btn').click(); });
+$('#tab-settings').addEventListener('click', async (e) => {
+  const id = e.target.id;
+  if (id === 'logout-2') $('#logout-btn').click();
+  if (id === 'alert-test' || id === 'backup-now') {
+    const b = e.target, label = b.textContent; b.disabled = true; b.textContent = '…';
+    try {
+      if (id === 'alert-test') { const r = await api('/api/alerts/test', { method: 'POST' }); toast(`Test alert sent to ${Object.keys(r.results).join(', ')}`, 'ok'); }
+      else { const r = await api('/api/backups', { method: 'POST' }); toast(`Backup ${r.name} (${fmtBytes(r.size)})${r.telegram === 'sent' ? ', sent to Telegram' : r.telegram === 'not configured' ? '' : ': Telegram failed, ' + r.telegram}`, r.telegram && r.telegram !== 'sent' && r.telegram !== 'not configured' ? 'warn' : 'ok', 7000); }
+    } catch (err) { toast(err.message, 'bad', 9000); }
+    b.textContent = label; renderSettings();
+  }
+});
 
 /* ---------- start ---------- */
 (async () => {

@@ -172,6 +172,8 @@ main { padding: 16px; padding-bottom: calc(var(--nav-h) + 24px + env(safe-area-i
 .alert.bad { background: var(--bad-soft); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
 .alert.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .alert .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.alert-text { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.sub-num { font-size: 12px; color: var(--muted); font-weight: 400; }
 
 /* status pills */
 .pill {
