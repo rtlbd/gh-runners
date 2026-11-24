@@ -1,0 +1,18 @@
+# Passes the host's /dev/kvm to the runner containers (Android emulator, QEMU/KVM jobs).
+# ./run.sh adds this file automatically when /dev/kvm exists on the host (see KVM in .env.example).
+services:
+  runner-1:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-2:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-3:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-4:
+    devices:
+      - /dev/kvm:/dev/kvm
+  runner-5:
+    devices:
+      - /dev/kvm:/dev/kvm
