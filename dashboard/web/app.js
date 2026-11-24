@@ -295,8 +295,8 @@ function renderRunners() {
           <button class="icon-btn" data-scale="-1" aria-label="Fewer runners">−</button>
           <div class="count">${S.scaleTo}</div>
           <button class="icon-btn" data-scale="1" aria-label="More runners">+</button>
-          <div style="min-width:0;flex:1"><div><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong></div>
-            <div class="dots">${Array.from({ length: s.defined }, (_, i) => `<span class="${i < S.scaleTo ? 'on' : ''}"></span>`).join('')}</div></div>
+          <div style="min-width:0;flex:1"><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong>
+            <div class="muted" style="font-size:12px">max ${s.defined}</div></div>
         </div>
         <p class="muted" style="font-size:13px;margin:12px 0">${lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
         <div class="btn-group">
