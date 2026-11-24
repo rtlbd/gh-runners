@@ -386,3 +386,26 @@ func TestScaleTaskStreamsRunShOutput(t *testing.T) {
 		t.Fatalf("task stream: %s", s)
 	}
 }
+
+func TestStackEnvAndMemoryConfig(t *testing.T) {
+	dir := t.TempDir()
+	app := &App{cfg: Config{RunnersDir: dir}}
+	if got := app.memoryConfig(); got.Slots != 3 || got.DindMemory != "" || app.configuredRunners() != 2 {
+		t.Fatalf("defaults without .env: %+v runners=%d", got, app.configuredRunners())
+	}
+	env := "# comment\nORG_NAME=x\nRUNNERS=7\nMEMORY_SLOTS=4\nDIND_MEMORY=\"6g\"\n  RUNNER_MEMORY = '2g'\nBROKEN LINE\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := app.memoryConfig()
+	if got.Slots != 4 || got.DindMemory != "6g" || got.RunnerMemory != "2g" {
+		t.Fatalf("memory config: %+v", got)
+	}
+	if n := app.configuredRunners(); n != 7 {
+		t.Fatalf("RUNNERS: %d", n)
+	}
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("MEMORY_SLOTS=0\nRUNNERS=abc\n"), 0o600)
+	if got := app.memoryConfig(); got.Slots != 3 || app.configuredRunners() != 2 {
+		t.Fatalf("invalid values must fall back to defaults: %+v", got)
+	}
+}

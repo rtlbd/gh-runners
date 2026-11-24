@@ -1,6 +1,6 @@
 # Ephemeral GitHub Actions runners with isolated Docker-in-Docker daemons.
 #
-# Up to 5 runner pairs are defined; `./run.sh scale N` (1-5) decides how many are running.
+# Up to 10 runner pairs are defined; `./run.sh scale N` (1-10) decides how many are running.
 # Each pair is one runner plus its own DinD sidecar:
 #   * the runner shares the sidecar's network namespace, so ports published by
 #     containers a job starts (e.g. localhost:3306) are reachable by the job
@@ -159,11 +159,111 @@ services:
       - work-5:/runner-work
       - toolcache:/toolcache-shared
 
+  dind-6:
+    <<: *dind
+    networks: [net6]
+    volumes:
+      - dind-6-data:/var/lib/docker
+      - work-6:/runner-work
+
+  runner-6:
+    <<: *runner
+    network_mode: "service:dind-6"
+    depends_on:
+      dind-6:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-6
+    volumes:
+      - work-6:/runner-work
+      - toolcache:/toolcache-shared
+
+  dind-7:
+    <<: *dind
+    networks: [net7]
+    volumes:
+      - dind-7-data:/var/lib/docker
+      - work-7:/runner-work
+
+  runner-7:
+    <<: *runner
+    network_mode: "service:dind-7"
+    depends_on:
+      dind-7:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-7
+    volumes:
+      - work-7:/runner-work
+      - toolcache:/toolcache-shared
+
+  dind-8:
+    <<: *dind
+    networks: [net8]
+    volumes:
+      - dind-8-data:/var/lib/docker
+      - work-8:/runner-work
+
+  runner-8:
+    <<: *runner
+    network_mode: "service:dind-8"
+    depends_on:
+      dind-8:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-8
+    volumes:
+      - work-8:/runner-work
+      - toolcache:/toolcache-shared
+
+  dind-9:
+    <<: *dind
+    networks: [net9]
+    volumes:
+      - dind-9-data:/var/lib/docker
+      - work-9:/runner-work
+
+  runner-9:
+    <<: *runner
+    network_mode: "service:dind-9"
+    depends_on:
+      dind-9:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-9
+    volumes:
+      - work-9:/runner-work
+      - toolcache:/toolcache-shared
+
+  dind-10:
+    <<: *dind
+    networks: [net10]
+    volumes:
+      - dind-10-data:/var/lib/docker
+      - work-10:/runner-work
+
+  runner-10:
+    <<: *runner
+    network_mode: "service:dind-10"
+    depends_on:
+      dind-10:
+        condition: service_healthy
+    environment:
+      <<: *runner-env
+      RUNNER_NAME: runner-10
+    volumes:
+      - work-10:/runner-work
+      - toolcache:/toolcache-shared
+
   # Pull-through cache for Docker Hub (images pulled by jobs through any DinD daemon).
   registry-mirror:
     image: registry:3.0.0
     restart: unless-stopped
-    networks: [net1, net2, net3, net4, net5]
+    networks: [net1, net2, net3, net4, net5, net6, net7, net8, net9, net10]
     cpus: 1
     mem_limit: 512m
     environment:
@@ -181,7 +281,7 @@ services:
   cache-server:
     image: ghcr.io/falcondev-oss/github-actions-cache-server:10.0.2
     restart: unless-stopped
-    networks: [net1, net2, net3, net4, net5]
+    networks: [net1, net2, net3, net4, net5, net6, net7, net8, net9, net10]
     cpus: 2
     mem_limit: 1g
     environment:
@@ -197,6 +297,11 @@ networks:
   net3: {}
   net4: {}
   net5: {}
+  net6: {}
+  net7: {}
+  net8: {}
+  net9: {}
+  net10: {}
 
 volumes:
   dind-1-data: {}
@@ -209,6 +314,16 @@ volumes:
   work-4: {}
   dind-5-data: {}
   work-5: {}
+  dind-6-data: {}
+  work-6: {}
+  dind-7-data: {}
+  work-7: {}
+  dind-8-data: {}
+  work-8: {}
+  dind-9-data: {}
+  work-9: {}
+  dind-10-data: {}
+  work-10: {}
   registry-data: {}
   cache-data: {}
   toolcache: {}

@@ -70,7 +70,7 @@ func loadConfig() Config {
 		BackfillDays: envInt("USAGE_BACKFILL_DAYS", 30),
 		SessionTTL:   time.Duration(envInt("SESSION_HOURS", 168)) * time.Hour,
 		TrustProxy:   env("TRUST_PROXY", "") == "1",
-		MaxPairs:     envInt("MAX_RUNNERS", 5),
+		MaxPairs:     envInt("MAX_RUNNERS", 10),
 	}
 	for _, r := range strings.Split(env("USAGE_REPOS", ""), ",") {
 		if r = strings.TrimSpace(r); r != "" {

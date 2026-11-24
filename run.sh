@@ -2,7 +2,7 @@
 # Single entry point for the runner stack.
 #
 #   ./run.sh              configure (first run), build and start (RUNNERS pairs, default 2)
-#   ./run.sh scale N      run N runners at the same time (1-5) and remember N in .env
+#   ./run.sh scale N      run N runners at the same time (1-10) and remember N in .env
 #   ./run.sh status       show containers and the configured runner count
 #   ./run.sh logs         follow runner logs
 #   ./run.sh update       pull latest base images, rebuild, restart
@@ -17,7 +17,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-MAX_RUNNERS=5
+MAX_RUNNERS=10
 DEFAULT_RUNNERS=2
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -57,24 +57,29 @@ load_env() {
   valid_count "$RUNNERS" || die "RUNNERS must be a number from 1 to ${MAX_RUNNERS} (got '${RUNNERS}')"
 }
 
-# Split ~85% of the host memory between the runner pairs, so that all pairs hitting their
-# limit together still leave room for the other workloads on the machine. Values set in
-# .env (RUNNER_MEMORY / DIND_MEMORY) win.
+# Memory limits per pair. ~85% of the host RAM is split into MEMORY_SLOTS equal shares (default 3)
+# and every pair may use one share. With more runners than slots the limits overlap: limits are
+# ceilings, not reservations, and most jobs use far less, so idle RAM is not wasted on many small
+# shares. If more than MEMORY_SLOTS jobs need their full share at the same time, the kernel
+# OOM-kills the largest process (normally the hungriest job). Values in .env
+# (RUNNER_MEMORY / DIND_MEMORY) win.
 calc_limits() {
-  local n="$1" total_mb per rmem dmem
+  local n="$1" slots="${MEMORY_SLOTS:-3}" total_mb per rmem dmem
+  [[ "$slots" =~ ^[1-9][0-9]*$ ]] || die "MEMORY_SLOTS must be a whole number from 1 (got '${slots}')"
+  (( slots > n )) && slots="$n"
   total_mb="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
   if (( total_mb > 0 )); then
-    per=$(( total_mb * 85 / 100 / n ))
+    per=$(( total_mb * 85 / 100 / slots ))
     # Image builds (cargo, go build, QEMU) run inside the DinD daemon, so it gets the larger share.
     dmem=$(( per * 60 / 100 )); rmem=$(( per - dmem ))
     (( rmem > 4096 )) && rmem=4096
     (( dmem > 6144 )) && dmem=6144
     export RUNNER_MEMORY="${RUNNER_MEMORY:-${rmem}m}"
     export DIND_MEMORY="${DIND_MEMORY:-${dmem}m}"
-    echo "Limits per pair: runner ${RUNNER_MEMORY}, DinD ${DIND_MEMORY} (host has ${total_mb}MB, ${n} pair(s))"
-    if (( dmem < 2048 )) && [[ -z "${DIND_MEMORY_SET_BY_USER:-}" ]]; then
+    echo "Limits per pair: runner ${RUNNER_MEMORY}, DinD ${DIND_MEMORY} (host has ${total_mb}MB, ${n} pair(s), sized for ${slots} at full size)"
+    if (( dmem < 1536 )) && [[ -z "${DIND_MEMORY_SET_BY_USER:-}" ]]; then
       echo "warning: only ~${dmem}MB per DinD daemon; image builds (Rust, Go, QEMU) and full compose stacks" >&2
-      echo "         may be OOM-killed. Use fewer runners or set RUNNER_MEMORY/DIND_MEMORY in .env." >&2
+      echo "         may be OOM-killed. Lower MEMORY_SLOTS or set RUNNER_MEMORY/DIND_MEMORY in .env." >&2
     fi
   fi
 }

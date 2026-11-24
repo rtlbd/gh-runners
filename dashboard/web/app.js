@@ -263,12 +263,26 @@ function runnerCard(p) {
       <button class="btn sm" data-logs="${esc(p.name)}">Logs</button>
     </div></div>`;
 }
+// Same rule as calc_limits in run.sh: 85% of RAM split into MEMORY_SLOTS shares, 60% DinD / 40% runner,
+// capped at 6 GB / 4 GB; RUNNER_MEMORY / DIND_MEMORY in .env win.
+function parseMem(v) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)i?b?\s*$/i.exec(v || '');
+  if (!m) return 0;
+  return Number(m[1]) * 1024 ** ({ '': 0, k: 1, m: 2, g: 3, t: 4 }[m[2].toLowerCase()]);
+}
+function memLimits(total, n, cfg) {
+  if (!total || !n) return {};
+  const slots = Math.min(Math.max(1, cfg.slots || 3), n), per = (total * 0.85) / slots;
+  const dind = parseMem(cfg.dindMemory) || Math.min(per * 0.6, 6 * 1024 ** 3);
+  const runner = parseMem(cfg.runnerMemory) || Math.min(per - per * 0.6, 4 * 1024 ** 3);
+  return { slots, dind, runner, overlap: n > slots && !cfg.dindMemory && !cfg.runnerMemory };
+}
 function renderRunners() {
   const ov = S.ov, s = ov.summary;
   if (S.scaleTo === null || S.scaleTo > s.defined) S.scaleTo = s.configured;
   const t = ov.task;
   const host = ov.host;
-  const perPair = host.memTotal ? (host.memTotal * 0.85) / S.scaleTo : 0;
+  const lim = memLimits(host.memTotal, S.scaleTo, ov.memory || {});
   const el = $('#tab-runners');
   const consoleOpen = el.querySelector('#task-console');
   const keepConsole = consoleOpen ? consoleOpen.textContent : '';
@@ -281,10 +295,10 @@ function renderRunners() {
           <button class="icon-btn" data-scale="-1" aria-label="Fewer runners">−</button>
           <div class="count">${S.scaleTo}</div>
           <button class="icon-btn" data-scale="1" aria-label="More runners">+</button>
-          <div style="min-width:0"><div><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong></div>
+          <div style="min-width:0;flex:1"><div><strong>${S.scaleTo === s.configured ? 'Current size' : `Change ${s.configured} → ${S.scaleTo}`}</strong></div>
             <div class="dots">${Array.from({ length: s.defined }, (_, i) => `<span class="${i < S.scaleTo ? 'on' : ''}"></span>`).join('')}</div></div>
         </div>
-        <p class="muted" style="font-size:13px;margin:12px 0">≈ ${fmtBytes(perPair * 0.6)} runner + ${fmtBytes(perPair * 0.4)} Docker memory each${perPair && perPair * 0.6 < 2 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.</p>
+        <p class="muted" style="font-size:13px;margin:12px 0">${lim.dind ? `Up to ${fmtBytes(lim.runner)} runner + ${fmtBytes(lim.dind)} Docker memory each${lim.overlap ? `, sized for ${lim.slots} full-size jobs at once` : ''}${lim.dind < 1.5 * 1024 ** 3 ? ' · <span style="color:var(--warn)">tight for heavy builds</span>' : ''}.` : ''}</p>
         <div class="btn-group">
           <button class="btn primary" id="scale-apply" ${S.scaleTo === s.configured || (t && !t.done) ? 'disabled' : ''}>Apply</button>
           <button class="btn" id="op-cleanup" ${t && !t.done ? 'disabled' : ''}>Disk cleanup</button>
