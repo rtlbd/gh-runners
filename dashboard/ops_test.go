@@ -647,3 +647,44 @@ func TestCollectorWorksWithUsageReposWhenListingFails(t *testing.T) {
 		t.Fatalf("a failed listing must not erase what is known: %q", got)
 	}
 }
+
+func readAll(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func readBackup(t *testing.T, app *App, name string) []byte {
+	t.Helper()
+	return readAll(t, filepath.Join(app.backups.dir(), name))
+}
+
+// With nothing configured and nothing recorded, the page still gets JSON arrays (it reads .length).
+func TestEmptyListsAreJSONArrays(t *testing.T) {
+	o := newOpsServer(t, Config{})
+	o.login(t)
+	for _, c := range []struct{ path, field string }{
+		{"/api/alerts", "channels"}, {"/api/alerts", "active"}, {"/api/alerts", "history"},
+		{"/api/backups", "list"}, {"/api/overview", "alerts"}, {"/api/audit", ""},
+	} {
+		r := o.do("GET", c.path, "", false)
+		raw, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if c.field == "" {
+			if strings.TrimSpace(string(raw)) == "null" {
+				t.Errorf("%s: null instead of []", c.path)
+			}
+			continue
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatalf("%s: %v", c.path, err)
+		}
+		if got := strings.TrimSpace(string(m[c.field])); got != "[]" {
+			t.Errorf("%s .%s = %s, want []", c.path, c.field, got)
+		}
+	}
+}

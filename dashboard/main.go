@@ -49,6 +49,12 @@ type Config struct {
 	BackupKeep int
 
 	Alerts AlertConfig
+
+	Require2FA bool   // every user must set up two-factor sign-in before using the dashboard
+	TOTPIssuer string // name shown in the authenticator app
+
+	AccessTeam string // Cloudflare Access: team domain, e.g. "acme" or "acme.cloudflareaccess.com"
+	AccessAUD  string // ... and the application's AUD tag(s), comma separated
 }
 
 // AlertConfig says where alerts go and when they fire (see .env.example).
@@ -129,6 +135,10 @@ func loadConfig() Config {
 		},
 	}
 	c.CancelToken = env("CANCEL_TOKEN", c.UsageToken)
+	c.Require2FA = env("REQUIRE_2FA", "") == "1"
+	c.TOTPIssuer = env("TOTP_ISSUER", "")
+	c.AccessTeam = env("CF_ACCESS_TEAM_DOMAIN", "")
+	c.AccessAUD = env("CF_ACCESS_AUD", "")
 	for _, r := range strings.Split(env("USAGE_REPOS", ""), ",") {
 		if r = strings.TrimSpace(r); r != "" {
 			c.UsageRepos = append(c.UsageRepos, r)
@@ -176,7 +186,7 @@ func main() {
 	case "version":
 		fmt.Println(version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: dashboard [serve | backup | user set NAME | user count | user delete NAME | version]")
+		fmt.Fprintln(os.Stderr, "usage: dashboard [serve | backup | user set NAME | user count | user delete NAME | user 2fa-off NAME | version]")
 		os.Exit(2)
 	}
 }
@@ -185,7 +195,7 @@ func main() {
 // stdin so it never appears in the process list or shell history.
 func userCmd(db *sql.DB, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: user set NAME | user count | user delete NAME")
+		return errors.New("usage: user set NAME | user count | user delete NAME | user 2fa-off NAME")
 	}
 	switch args[0] {
 	case "count":
@@ -215,12 +225,23 @@ func userCmd(db *sql.DB, args []string) error {
 		}
 		_, err := db.Exec(`DELETE FROM users WHERE username=?`, args[1])
 		return err
+	case "2fa-off":
+		if len(args) != 2 {
+			return errors.New("usage: user 2fa-off NAME")
+		}
+		return turnOff2FA(db, args[1])
 	}
 	return fmt.Errorf("unknown user command %q", args[0])
 }
 
 func serve(cfg Config, db *sql.DB) {
+	if err := validateAccessConfig(cfg.AccessTeam, cfg.AccessAUD); err != nil {
+		log.Fatal(err)
+	}
 	app := newApp(cfg, db)
+	if app.access != nil {
+		log.Printf("Cloudflare Access is enforced (issuer %s): requests without its token are refused", app.access.issuer)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

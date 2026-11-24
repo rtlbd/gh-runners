@@ -40,9 +40,14 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 
 	mux.HandleFunc("POST /api/login", a.handleLogin)
+	mux.HandleFunc("POST /api/login/2fa", a.handleLogin2FA)
 	mux.HandleFunc("POST /api/logout", a.requireAuth(a.handleLogout))
 	mux.HandleFunc("GET /api/me", a.requireAuth(a.handleMe))
 	mux.HandleFunc("POST /api/password", a.requireAuth(a.handlePassword))
+	mux.HandleFunc("POST /api/2fa/setup", a.requireAuth(a.handle2FASetup))
+	mux.HandleFunc("POST /api/2fa/enable", a.requireAuth(a.handle2FAEnable))
+	mux.HandleFunc("POST /api/2fa/disable", a.requireAuth(a.handle2FADisable))
+	mux.HandleFunc("POST /api/2fa/recovery", a.requireAuth(a.handle2FARecovery))
 
 	mux.HandleFunc("GET /api/overview", a.requireAuth(a.handleOverview))
 	mux.HandleFunc("POST /api/pairs/{n}/{action}", a.requireAuth(a.handlePairAction))
@@ -65,7 +70,7 @@ func (a *App) routes() http.Handler {
 	notFound := func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "not found") }
 	mux.HandleFunc("GET /api/", notFound)
 	mux.HandleFunc("POST /api/", notFound)
-	return securityHeaders(mux)
+	return a.accessGuard(securityHeaders(mux))
 }
 
 func securityHeaders(h http.Handler) http.Handler {
@@ -93,8 +98,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
-	ip := a.clientIP(r)
-	keys := []string{"ip:" + ip, "user:" + in.Username}
+	keys := []string{"ip:" + a.clientIP(r), "user:" + in.Username}
 	for _, k := range keys {
 		if d := a.limiter.wait(k); d > 0 {
 			w.Header().Set("Retry-After", strconv.Itoa(int(d.Seconds())))
@@ -107,8 +111,15 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		for _, k := range keys {
 			a.limiter.fail(k)
 		}
-		writeAudit(a.db, in.Username, "login-failed", ip, "")
+		writeAudit(a.db, in.Username, "login-failed", a.auditWho(r), "")
 		jsonError(w, http.StatusUnauthorized, "invalid username or password")
+		return
+	}
+	if a.hasTOTP(id) {
+		// Right password, but a code is still needed. The failure counters are NOT reset
+		// here: otherwise guessing codes would never be slowed down, because every right
+		// password would start over with a clean slate.
+		writeJSON(w, http.StatusOK, map[string]any{"needs2fa": true, "challenge": a.challenges.create(id, in.Username, a.clock())})
 		return
 	}
 	for _, k := range keys {
@@ -118,7 +129,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "could not start session")
 		return
 	}
-	writeAudit(a.db, in.Username, "login", ip, "ok")
+	writeAudit(a.db, in.Username, "login", a.auditWho(r), "ok")
 	writeJSON(w, http.StatusOK, User{ID: id, Name: in.Username})
 }
 
@@ -128,8 +139,15 @@ func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"user": userOf(r), "org": a.cfg.Org, "project": a.cfg.Project,
-		"version": version, "tz": a.loc.String(), "usage": a.collector.Status()})
+	u := userOf(r)
+	access := map[string]any{"enabled": a.access != nil}
+	if id := accessOf(r); id != nil {
+		access["email"] = id.Email
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": u, "org": a.cfg.Org, "project": a.cfg.Project,
+		"version": version, "tz": a.loc.String(), "usage": a.collector.Status(),
+		"twofa":  map[string]any{"enabled": a.hasTOTP(u.ID), "recoveryLeft": a.recoveryLeft(u.ID), "required": a.cfg.Require2FA},
+		"access": access})
 }
 
 func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {

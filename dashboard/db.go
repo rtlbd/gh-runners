@@ -58,6 +58,21 @@ CREATE TABLE IF NOT EXISTS audit(
   result TEXT
 );
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
+-- Two-factor sign-in: the TOTP secret (enabled=0 while the setup is not confirmed) and the
+-- step of the last code that was accepted, so that a code works once.
+CREATE TABLE IF NOT EXISTS totp(
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  secret TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  last_step INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recovery_codes(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  used_at INTEGER,
+  PRIMARY KEY(user_id, code_hash)
+);
 -- Problems being tracked by the alert engine (so a restart does not repeat every alert).
 CREATE TABLE IF NOT EXISTS alert_state(
   key TEXT PRIMARY KEY,

@@ -366,3 +366,11 @@ td.wrap { white-space: normal; min-width: 180px; overflow-wrap: anywhere; }
 .toast.ok { border-left-color: var(--ok); } .toast.bad { border-left-color: var(--bad); } .toast.warn { border-left-color: var(--warn); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* two-factor */
+.qr { width: min(240px, 100%); height: auto; aspect-ratio: 1; display: block; border-radius: 10px; fill: initial; stroke: none; }
+.setup-grid { display: grid; gap: 16px; }
+@media (min-width: 640px) { .setup-grid { grid-template-columns: max-content 1fr; align-items: start; } }
+.secret { font-family: var(--mono); font-size: 15px; letter-spacing: 1px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; overflow-wrap: anywhere; user-select: all; }
+.codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
+.codes code { font-family: var(--mono); font-size: 15px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; text-align: center; user-select: all; }

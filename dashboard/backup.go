@@ -40,7 +40,7 @@ const backupPrefix = "dashboard-"
 // List returns the backups on disk, newest first.
 func (b *Backups) List() []BackupInfo {
 	ents, _ := os.ReadDir(b.dir())
-	var out []BackupInfo
+	out := []BackupInfo{} // JSON [] not null
 	for _, e := range ents {
 		if e.IsDir() || !strings.HasPrefix(e.Name(), backupPrefix) || !strings.HasSuffix(e.Name(), ".db.gz") {
 			continue
@@ -82,14 +82,14 @@ func gzipFile(src, dst string) error {
 	return out.Close()
 }
 
-// stripSecrets removes password hashes and login sessions from a database copy.
+// stripSecrets removes password hashes, two-factor secrets and login sessions from a database copy.
 func stripSecrets(path string) error {
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	for _, q := range []string{`DELETE FROM sessions`, `DELETE FROM users`, `VACUUM`} {
+	for _, q := range []string{`DELETE FROM sessions`, `DELETE FROM recovery_codes`, `DELETE FROM totp`, `DELETE FROM users`, `VACUUM`} {
 		if _, err := db.Exec(q); err != nil {
 			return err
 		}
@@ -162,7 +162,7 @@ func (b *Backups) sendToTelegram(ctx context.Context, full, stamp string, now ti
 		return err
 	}
 	name := backupPrefix + stamp + "-data.db.gz"
-	caption := fmt.Sprintf("Runner dashboard backup %s\n%d KB. Job history and activity log; no passwords or sessions.",
+	caption := fmt.Sprintf("Runner dashboard backup %s\n%d KB. Job history and activity log; no passwords, 2FA secrets or sessions.",
 		now.In(a.loc).Format("2006-01-02 15:04"), len(data)>>10)
 	_, err = a.alerts.n.SendFile(ctx, name, data, caption)
 	return err

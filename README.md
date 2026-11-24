@@ -117,7 +117,7 @@ A mobile-friendly web dashboard (Go + SQLite, single container) for the whole st
 - **Live logs** of any runner or Docker daemon, with filter, pause, timestamps, wrap and download.
 - **Minutes:** job time per repository for today, yesterday, this and last month, any range and all time, a daily chart and a monthly chart stacked by repository, the slowest jobs, minutes per runner, recent jobs with links, CSV export. Jobs are copied from GitHub into SQLite, so history outlives GitHub's own retention.
 - **Server:** CPU load, memory and disk of the host.
-- **Sign in** with username and password (PBKDF2 hashes, HttpOnly SameSite cookies, CSRF protection, lock-out after repeated failures), password change, dark and light theme.
+- **Sign in** with username and password (PBKDF2 hashes, HttpOnly SameSite cookies, CSRF protection, lock-out after repeated failures), optional **two-factor codes** (TOTP) and optional **Cloudflare Access** in front, password change, dark and light theme.
 
 ```bash
 ./run.sh dashboard            # build and start; asks for the first login
@@ -133,6 +133,32 @@ It listens on `http://127.0.0.1:8090` by default. Set `DASHBOARD_BIND=0.0.0.0` (
 **Minutes need a token that can read Actions data.** Either add the repository permission *Actions: Read-only* to `ORG_PAT`, or put a separate fine-grained token in `USAGE_TOKEN`. Days and months are calendar days in `TZ` (for example `TZ=Asia/Dhaka`). Without such a token everything else works and the usage page explains what is missing.
 
 **Security:** the dashboard mounts the Docker socket to manage the runners, so a dashboard login is effectively root on this host. Use a strong password, keep it bound to localhost or a trusted network, and if you publish it (for example through a tunnel) only do so behind HTTPS. When a reverse proxy sets `X-Forwarded-For`, set `TRUST_PROXY=1` so the lock-out counts the real client address.
+
+### Sign-in protection
+
+The dashboard can start and stop your runners, so a stolen password should not be enough. Two layers can be added, alone or together; both are off until you turn them on.
+
+**Two-factor codes (TOTP).** *Settings → Two-factor sign-in → Set up*: enter your password, scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, Authy, 1Password ...; on a phone, tap the link instead), and type the 6-digit code it shows. You then get 10 recovery codes, shown once: keep them somewhere safe. From then on, signing in asks for the password and then a code, or a recovery code (each works once).
+
+- A code works once: a code that was already used is refused for its 30 seconds, and the previous and next 30-second code are accepted, so a phone clock that is a little off still works.
+- Wrong codes count towards the sign-in lock-out (5 failures, then 1 to 16 minutes), also across new sign-ins with a right password, and one sign-in attempt ends after 5 wrong codes.
+- `REQUIRE_2FA=1` in `.env` makes it mandatory: until a user has set it up, only Settings works, and it cannot be turned off.
+- **Lost phone and recovery codes?** On the server: `./run.sh dashboard 2fa-off USER` turns it off for that user; then sign in with the password and set it up again.
+- The secret is stored in the dashboard's database (it has to be readable to check codes). It is in the backups kept on the server but never in the copy sent to Telegram.
+
+**Cloudflare Access.** Access signs people in at Cloudflare's edge (an emailed code, Google, GitHub ...) before a request reaches your server. The dashboard can also *verify* Cloudflare's signed token on every request, so a request that goes around Cloudflare (straight to your server's address) is refused, and so the real visitor address is known for the lock-out and the activity log.
+
+1. In Cloudflare, *Zero Trust → Access → Applications → Add an application → Self-hosted*: the application domain is the dashboard's hostname (for example `runner.example.com`, which must be proxied, the orange cloud), and a policy that allows only you (for example *Emails*: your address).
+2. Open the application and copy its **Application Audience (AUD) Tag**. Your **team name** is the part before `.cloudflareaccess.com` (*Zero Trust → Settings*).
+3. Put both in `.env` and run `./run.sh dashboard` again:
+
+   ```
+   CF_ACCESS_TEAM_DOMAIN=acme
+   CF_ACCESS_AUD=<the AUD tag>
+   ```
+4. Check: the page now asks for the Cloudflare sign-in first, then the dashboard's own; `curl -I` straight to your server answers `403`. *Settings → System* shows who Cloudflare let in.
+
+The check covers everything (page, API, live logs) except `/healthz`, which Docker's health check calls from inside. If only one of the two settings is set, the dashboard refuses to start rather than run unprotected. Cloudflare's signing keys are fetched from `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` (so the dashboard needs outbound HTTPS) and kept for up to a day if Cloudflare cannot be reached. Browsers only: API clients without a Cloudflare sign-in are refused.
 
 ### Alerts
 
@@ -159,7 +185,7 @@ A problem is reported once, repeated every `ALERT_REPEAT_HOURS` (6) while it las
 
 The dashboard keeps job history (minutes can only be read from GitHub for a limited time), users and the activity log in one SQLite file. Every day at `BACKUP_AT` (03:30 in `TZ`) a consistent copy is made while the dashboard runs, gzipped into the data volume (`/data/backups`), and the last `BACKUP_KEEP` (7) are kept. **Settings → Back up now** or `./run.sh dashboard backup` makes one on demand.
 
-With Telegram set up, each backup is also sent to the chat as a file, **without password hashes and login sessions** (those stay on the server only). To restore, stop the dashboard, unpack the file over the database and start it again; users that are missing from a Telegram copy are created again with `./run.sh dashboard passwd`:
+With Telegram set up, each backup is also sent to the chat as a file, **without password hashes, two-factor secrets and login sessions** (those stay on the server only). To restore, stop the dashboard, unpack the file over the database and start it again; users that are missing from a Telegram copy are created again with `./run.sh dashboard passwd` (and set up two-factor again):
 
 ```bash
 ./run.sh dashboard down

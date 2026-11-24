@@ -19,16 +19,19 @@ import (
 )
 
 type App struct {
-	cfg       Config
-	db        *sql.DB
-	docker    *Docker
-	gh        *GitHub
-	collector *Collector
-	alerts    *Alerts
-	backups   *Backups
-	tasks     *Tasks
-	limiter   *Limiter
-	loc       *time.Location
+	cfg        Config
+	db         *sql.DB
+	docker     *Docker
+	gh         *GitHub
+	collector  *Collector
+	alerts     *Alerts
+	backups    *Backups
+	access     *Access          // Cloudflare Access verification, nil when not configured
+	challenges *challenges      // passwords that were right and wait for a two-factor code
+	now        func() time.Time // the clock of the two-factor checks (tests move it)
+	tasks      *Tasks
+	limiter    *Limiter
+	loc        *time.Location
 
 	mu        sync.Mutex
 	ghAt      time.Time
@@ -62,6 +65,10 @@ func newApp(cfg Config, db *sql.DB) *App {
 		jobStates: map[string]cached[JobState]{},
 	}
 	a.collector = &Collector{app: a, kick: make(chan struct{}, 1)}
+	a.challenges = newChallenges()
+	if cfg.AccessTeam != "" && cfg.AccessAUD != "" {
+		a.access = newAccess(cfg.AccessTeam, cfg.AccessAUD)
+	}
 	a.alerts = newAlerts(a, cfg.Alerts)
 	a.backups = &Backups{app: a}
 	return a

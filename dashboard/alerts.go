@@ -102,7 +102,12 @@ func (al *Alerts) drop(key string) {
 }
 
 // Channels lists where messages go (possibly none: alerts then only show in the dashboard).
-func (al *Alerts) Channels() []string { return al.n.Channels() }
+func (al *Alerts) Channels() []string {
+	if c := al.n.Channels(); c != nil {
+		return c
+	}
+	return []string{} // JSON [] not null: the page reads .length
+}
 
 func (al *Alerts) isFired(key string) bool {
 	al.mu.Lock()
