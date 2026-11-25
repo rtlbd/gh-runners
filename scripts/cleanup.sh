@@ -2,18 +2,17 @@
 # Free disk space used by the DinD sidecars and by old images of this stack. Safe for the host:
 # it prunes the private Docker daemons inside the sidecars; on the host's own Docker it only
 # removes images labelled io.gh-runners.image that nothing uses, and old build cache
-# (CLEANUP_HOST=0 turns that part off). `cleanup.sh --host` does only the host part.
+# (CLEANUP_HOST=0 turns that part off). Nothing has to be configured.
 #
-# Normal run: remove everything unused that is older than CLEANUP_KEEP (default 24h).
-# Disk pressure: when the Docker disk is at or above CLEANUP_DISK_PERCENT (default 70%),
-# prune harder - everything unused that is older than CLEANUP_PRESSURE_KEEP (default 2h), and
-# unused volumes; still at or above CLEANUP_EMERGENCY_PERCENT (default 95%) afterwards, everything
-# unused whatever its age. The age limits keep images that running jobs have just built; the
-# emergency pass gives that up, because a full disk fails every job anyway.
-#
-# Install the daily schedule with:  ./run.sh cron install
-# Settings can be put in .env (CLEANUP_KEEP, CLEANUP_DISK_PERCENT, CLEANUP_PRESSURE_KEEP,
-# CLEANUP_EMERGENCY_PERCENT).
+#   cleanup.sh --all    what ./run.sh cleanup and the dashboard's Disk cleanup button run: removes
+#                       everything unused now, whatever its age: images, build cache, stopped
+#                       containers, networks and volumes in every sidecar, and on the host old
+#                       images of this stack and all build cache. What a running job uses stays.
+#   cleanup.sh          the daily schedule (./run.sh cron install): only what is older than 24h
+#                       (CLEANUP_KEEP), so caches stay warm. With the disk at 70% or more
+#                       (CLEANUP_DISK_PERCENT) older than 2h (CLEANUP_PRESSURE_KEEP) plus unused
+#                       volumes, and at 95% or more after that, everything unused.
+#   cleanup.sh --host   only the host part.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,7 +27,8 @@ fi
 KEEP="${CLEANUP_KEEP:-24h}"
 PRESSURE="${CLEANUP_DISK_PERCENT:-70}"
 PRESSURE_KEEP="${CLEANUP_PRESSURE_KEEP:-2h}"
-EMERGENCY="${CLEANUP_EMERGENCY_PERCENT:-95}"
+EMERGENCY=95
+mode="${1:-}"
 
 log() { printf '[%s] %s\n' "$(date -Is)" "$*"; }
 
@@ -49,8 +49,9 @@ with_tag() {
 }
 
 # The host's Docker: only images of this stack (label io.gh-runners.image) that no container uses
-# and that are not the ones configured now, plus build cache older than CLEANUP_BUILD_CACHE_KEEP.
-# Every rebuild (./run.sh update) and every new release image leaves the previous one behind.
+# and that are not the ones configured now, plus build cache older than CLEANUP_BUILD_CACHE_KEEP
+# (with --all: all build cache). Every rebuild (./run.sh update) and every new release image leaves
+# the previous one behind.
 host_cleanup() {
   [[ "${CLEANUP_HOST:-1}" == 1 ]] || { log "host images: skipped (CLEANUP_HOST=0)"; return 0; }
   local ref n=0 keep
@@ -62,11 +63,17 @@ host_cleanup() {
   done < <(docker image ls --filter label=io.gh-runners.image --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
   # Untagged leftovers of earlier builds of this stack.
   docker image prune -f --filter label=io.gh-runners.image >/dev/null 2>&1 || true
-  docker builder prune -f --filter "until=${CLEANUP_BUILD_CACHE_KEEP:-168h}" >/dev/null 2>&1 || true
-  log "host: ${n} old image(s) removed, untagged images and build cache older than ${CLEANUP_BUILD_CACHE_KEEP:-168h} pruned"
+  if [[ "$mode" == --all ]]; then
+    docker builder prune -af >/dev/null 2>&1 || true
+    log "host: ${n} old image(s) removed, untagged images and all build cache pruned"
+  else
+    docker builder prune -f --filter "until=${CLEANUP_BUILD_CACHE_KEEP:-168h}" >/dev/null 2>&1 || true
+    log "host: ${n} old image(s) removed, untagged images and build cache older than ${CLEANUP_BUILD_CACHE_KEEP:-168h} pruned"
+  fi
 }
 
-if [[ "${1:-}" == --host ]]; then
+case "$mode" in ""|--all|--host) ;; *) echo "usage: $0 [--all|--host]" >&2; exit 2 ;; esac
+if [[ "$mode" == --host ]]; then
   host_cleanup
   exit 0
 fi
@@ -97,7 +104,10 @@ prune_dinds() {
 }
 
 before="$(disk_percent)"
-if (( before >= PRESSURE )); then
+if [[ "$mode" == --all ]]; then
+  log "disk is at ${before}%: removing everything unused (images, build cache, containers, networks, volumes)"
+  prune_dinds "" volumes
+elif (( before >= PRESSURE )); then
   log "disk is at ${before}% (limit ${PRESSURE}%): pruning harder, keeping only the last ${PRESSURE_KEEP}, and unused volumes"
   prune_dinds "$PRESSURE_KEEP" volumes
   # Still (nearly) full: also what is younger. Images a running job uses are kept by Docker.

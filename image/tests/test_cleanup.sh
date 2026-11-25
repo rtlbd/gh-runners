@@ -31,10 +31,12 @@ F
 chmod +x "$T/bin/docker" "$T/bin/df"
 export CALLS="$T/calls" DFN="$T/dfn"
 
-run() { # run "DISK LEVELS" [VAR=VALUE ...]
-  local disk="$1"; shift
+run() { # run "DISK LEVELS" [VAR=VALUE ...] [-- SCRIPT ARGS]
+  local disk="$1" vars=() args=(); shift
+  while (( $# )) && [[ "$1" != -- ]]; do vars+=("$1"); shift; done
+  [[ "${1:-}" == -- ]] && { shift; args=("$@"); }
   : > "$CALLS"; rm -f "$DFN"
-  env PATH="$T/bin:$PATH" DISK="$disk" "$@" "$T/repo/scripts/cleanup.sh" > "$T/out" 2>&1
+  env PATH="$T/bin:$PATH" DISK="$disk" "${vars[@]}" "$T/repo/scripts/cleanup.sh" "${args[@]}" > "$T/out" 2>&1
 }
 calls() { grep -c -- "$1" "$CALLS"; }
 
@@ -58,7 +60,22 @@ check "emergency: exits 0"                       test "$rc" = 0
 check "emergency: prunes without an age limit"   test "$(calls 'exec -T dind-[12] docker system prune -af$')" = 2
 check "emergency: logged"                        grep -q "emergency limit 95%" "$T/out"
 
-run "92 92" CLEANUP_DISK_PERCENT=90 CLEANUP_EMERGENCY_PERCENT=99
-check "settings from the environment are used"   eval 'grep -q "limit 90%" "$T/out" && ! grep -q "system prune -af$" "$CALLS"'
+run "92 92" CLEANUP_DISK_PERCENT=90
+check "an existing .env setting is still used"   eval 'grep -q "limit 90%" "$T/out" && ! grep -q "system prune -af$" "$CALLS"'
+
+# --all: ./run.sh cleanup and the dashboard's Disk cleanup button. Everything, even at 50%.
+run "50" -- --all; rc=$?
+check "all: exits 0"                             test "$rc" = 0
+check "all: every sidecar, no age limit"         test "$(calls 'exec -T dind-[12] docker system prune -af$')" = 2
+check "all: unused volumes in every sidecar"     test "$(calls 'exec -T dind-[12] docker volume prune -af')" = 2
+check "all: no age filter anywhere"              eval '! grep -q "until=" "$CALLS"'
+check "all: all host build cache"                test "$(calls '^docker builder prune -af$')" = 1
+check "all: only this stack's host images"       eval 'grep -q "image prune -f --filter label=io.gh-runners.image" "$CALLS" && ! grep -q "^docker image prune -af" "$CALLS" && ! grep -q "^docker system prune" "$CALLS"'
+check "all: no warnings"                         eval '! grep -q warning "$T/out"'
+check "./run.sh cleanup runs --all"              grep -q 'cleanup) exec ./scripts/cleanup.sh --all ;;' "$ROOT/run.sh"
+check "cron keeps the age-based cleanup"         grep -q "&& ./scripts/cleanup.sh >> " "$ROOT/run.sh"
+
+run "50" -- --bogus; rc=$?
+check "unknown option is refused"                eval 'test "$rc" = 2 && ! grep -q prune "$CALLS"'
 
 exit "$fail"
