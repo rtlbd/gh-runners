@@ -27,4 +27,7 @@ unset CACHE_SERVER_URL
 # Shared tool cache (see toolcache-sync.sh): let the runner user write to the shared volume.
 [ -d /toolcache-shared ] && chmod 1777 /toolcache-shared 2>/dev/null
 
+# Remove what a previous job left (also one that was killed) before this runner takes a new one.
+/opt/ghr/job-cleanup.sh start || true
+
 exec /entrypoint.base.sh "$@"

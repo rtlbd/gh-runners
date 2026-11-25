@@ -19,9 +19,17 @@
 #   * cache-server:    optional local GitHub Actions cache (CACHE_SERVER=1 in .env).
 #   * toolcache volume: tool versions installed by setup-* actions, shared via job hooks.
 
+# Container logs are rotated: at most LOG_MAX_FILES files of LOG_MAX_SIZE each per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 x-dind: &dind
   image: docker:27-dind
   restart: unless-stopped
+  logging: *logging
   privileged: true
   # Docker Hub pulls go through the local mirror first and fall back to Docker Hub if it is down.
   command: ["--registry-mirror=http://registry-mirror:5000"]
@@ -40,8 +48,10 @@ x-dind: &dind
 
 x-runner: &runner
   build: .
-  image: gh-runners:local
+  # RUNNER_IMAGE (.env): a released image, e.g. ghcr.io/OWNER/gh-runners:1.2.0, instead of building here.
+  image: ${RUNNER_IMAGE:-gh-runners:local}
   restart: unless-stopped
+  logging: *logging
   cpus: ${RUNNER_CPUS:-4}
   mem_limit: ${RUNNER_MEMORY:-3g}
   mem_reservation: ${RUNNER_MEMORY_RESERVE:-0}
@@ -63,6 +73,9 @@ x-runner-env: &runner-env
   CACHE_SERVER_URL: ${CACHE_SERVER_URL:-}
   ACTIONS_RUNNER_HOOK_JOB_STARTED: ${HOOK_JOB_STARTED:-}
   ACTIONS_RUNNER_HOOK_JOB_COMPLETED: ${HOOK_JOB_COMPLETED:-}
+  TOOLCACHE_SYNC: ${TOOLCACHE_SYNC:-0}
+  # Free the job's checkout and leftover containers after every job (image/job-cleanup.sh).
+  JOB_CLEANUP: ${JOB_CLEANUP:-1}
 
 services:
   dind-1:
@@ -269,6 +282,7 @@ services:
   registry-mirror:
     image: registry:3.0.0
     restart: unless-stopped
+    logging: *logging
     networks: [net1, net2, net3, net4, net5, net6, net7, net8, net9, net10]
     cpus: 1
     mem_limit: 512m
@@ -287,6 +301,7 @@ services:
   cache-server:
     image: ghcr.io/falcondev-oss/github-actions-cache-server:10.0.2
     restart: unless-stopped
+    logging: *logging
     networks: [net1, net2, net3, net4, net5, net6, net7, net8, net9, net10]
     cpus: 2
     mem_limit: 1g

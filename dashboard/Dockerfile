@@ -9,6 +9,8 @@ RUN go vet ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.ver
 # The docker CLI and compose plugin are needed for Scale / Cleanup / Update, which run the
 # stack's own ./run.sh; bash and curl are what run.sh itself uses.
 FROM docker:27-cli
+# Marks the images of this stack: ./run.sh cleanup removes old ones and never touches others.
+LABEL io.gh-runners.image=dashboard
 RUN apk add --no-cache bash curl coreutils
 COPY --from=build /out/dashboard /app/dashboard
 ENV LISTEN=:8090 DATA_DIR=/data

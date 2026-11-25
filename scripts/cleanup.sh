@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Free disk space used by the DinD sidecars. Safe for the host: it only prunes the private
-# Docker daemons inside the sidecars, never the host's own Docker.
+# Free disk space used by the DinD sidecars and by old images of this stack. Safe for the host:
+# it prunes the private Docker daemons inside the sidecars; on the host's own Docker it only
+# removes images labelled io.gh-runners.image that nothing uses, and old build cache
+# (CLEANUP_HOST=0 turns that part off). `cleanup.sh --host` does only the host part.
 #
 # Normal run: remove everything unused that is older than CLEANUP_KEEP (default 24h).
 # Disk pressure: when the Docker disk is at or above CLEANUP_DISK_PERCENT (default 70%),
@@ -36,10 +38,41 @@ disk_percent() {
 
 running() { docker compose ps --services --status running 2>/dev/null | grep "^$1-" || true; }
 
+# "ghcr.io/org/img" -> "ghcr.io/org/img:latest" (how `docker image ls` shows an image without a tag).
+with_tag() {
+  local ref="$1"
+  [[ -z "$ref" || "$ref" == *@* ]] && { echo "$ref"; return; }
+  [[ "${ref##*/}" == *:* ]] && echo "$ref" || echo "${ref}:latest"
+}
+
+# The host's Docker: only images of this stack (label io.gh-runners.image) that no container uses
+# and that are not the ones configured now, plus build cache older than CLEANUP_BUILD_CACHE_KEEP.
+# Every rebuild (./run.sh update) and every new release image leaves the previous one behind.
+host_cleanup() {
+  [[ "${CLEANUP_HOST:-1}" == 1 ]] || { log "host images: skipped (CLEANUP_HOST=0)"; return 0; }
+  local ref n=0 keep
+  keep=" $(with_tag "${RUNNER_IMAGE:-}") $(with_tag "${DASHBOARD_IMAGE:-}") gh-runners:local gh-runners-dashboard:local "
+  while IFS= read -r ref; do
+    [[ -z "$ref" || "$ref" == *"<none>"* || "$keep" == *" ${ref} "* ]] && continue
+    # Without -f Docker refuses to remove an image a container (running or stopped) still uses.
+    if docker image rm "$ref" >/dev/null 2>&1; then log "host: removed old image ${ref}"; n=$((n + 1)); fi
+  done < <(docker image ls --filter label=io.gh-runners.image --format '{{.Repository}}:{{.Tag}}' 2>/dev/null)
+  # Untagged leftovers of earlier builds of this stack.
+  docker image prune -f --filter label=io.gh-runners.image >/dev/null 2>&1 || true
+  docker builder prune -f --filter "until=${CLEANUP_BUILD_CACHE_KEEP:-168h}" >/dev/null 2>&1 || true
+  log "host: ${n} old image(s) removed, untagged images and build cache older than ${CLEANUP_BUILD_CACHE_KEEP:-168h} pruned"
+}
+
+if [[ "${1:-}" == --host ]]; then
+  host_cleanup
+  exit 0
+fi
+
 mapfile -t dinds < <(running dind)
 mapfile -t runners < <(running runner)
 if (( ${#dinds[@]} == 0 )); then
-  log "no running DinD sidecars; nothing to clean"
+  log "no running DinD sidecars"
+  host_cleanup
   exit 0
 fi
 
@@ -66,6 +99,8 @@ for svc in "${runners[@]}"; do
     'find /runner-work/_temp -mindepth 1 -maxdepth 1 -mmin +1440 -exec rm -rf {} + 2>/dev/null || true' \
     || true
 done
+
+host_cleanup
 
 after="$(disk_percent)"
 log "done: disk ${before}% -> ${after}%"

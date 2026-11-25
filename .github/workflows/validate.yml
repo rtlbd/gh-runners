@@ -3,6 +3,8 @@ name: Validate
 on:
   push:
   pull_request:
+  # The release workflow runs these checks before it publishes images.
+  workflow_call:
 
 permissions:
   contents: read
@@ -40,12 +42,17 @@ jobs:
             python3 /opt/ghr/patch-runner.py disable
             test "$before" = "$(sha256sum "$f")"
             test -x /entrypoint.sh && test -x /entrypoint.base.sh && test -x /opt/ghr/toolcache-sync.sh
+            test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh
             test ! -e /opt/ghr/tests'
+          # The label lets ./run.sh cleanup remove old images of this stack and nothing else.
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.gh-runners.image" }}' gh-runners:local)" = runner
 
       - name: Test image helpers
         run: |
           bash image/tests/test_toolcache.sh
           bash image/tests/test_entrypoint.sh
+          bash image/tests/test_job_cleanup.sh
+          bash image/tests/test_release_image.sh
           bash image/tests/test_limits.sh
           python3 -I image/tests/test_patch_runner.py
 
