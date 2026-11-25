@@ -384,7 +384,7 @@ $('#tab-runners').addEventListener('click', async (e) => {
     return;
   }
   if (b.id === 'op-cleanup') {
-    if (await confirmBox('Run disk cleanup?', 'Removes unused images and build cache older than 24 hours from the runners\' Docker daemons. The host\'s own Docker is not touched.', 'Clean up')) runTask('/api/maintenance/cleanup');
+    if (await confirmBox('Run disk cleanup?', 'Removes everything unused now: images, build cache, stopped containers and volumes in the runners\' Docker daemons, and old images of this stack on the host. Whatever a running job uses stays; the next builds start without cache.', 'Clean up')) runTask('/api/maintenance/cleanup');
     return;
   }
   if (b.id === 'op-update') {

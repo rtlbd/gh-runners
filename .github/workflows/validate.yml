@@ -91,6 +91,7 @@ jobs:
           bash image/tests/test_toolcache.sh
           bash image/tests/test_entrypoint.sh
           bash image/tests/test_job_cleanup.sh
+          bash image/tests/test_cleanup.sh
           bash image/tests/test_release_image.sh
           bash image/tests/test_limits.sh
           python3 -I image/tests/test_patch_runner.py

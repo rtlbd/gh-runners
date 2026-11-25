@@ -7,7 +7,7 @@
 #   ./run.sh logs         follow runner logs
 #   ./run.sh update       pull latest base images, rebuild, restart
 #   ./run.sh down         stop and remove containers (volumes are kept)
-#   ./run.sh cleanup      free disk space used by the DinD caches now
+#   ./run.sh cleanup      free disk space now: everything unused in the DinD daemons and old images
 #   ./run.sh cron [install|remove|status]   daily automatic cleanup (04:17)
 #   ./run.sh usage [--days N] [--repos a,b] [--all]   how long the runners worked, per job
 #   ./run.sh dashboard [up|passwd [USER]|2fa-off USER|backup|status|logs|down]   web dashboard (see README)
@@ -451,7 +451,7 @@ case "${1:-up}" in
     docker compose ps ;;
   logs)   docker compose logs -f --tail=100 ;;
   down)   docker compose down ;;
-  cleanup) exec ./scripts/cleanup.sh ;;
+  cleanup) exec ./scripts/cleanup.sh --all ;;
   dashboard) shift; dashboard_cmd "$@" ;;
   cache)  shift; cache_cmd "$@" ;;
   cron)   cron_manage "${2:-status}" ;;

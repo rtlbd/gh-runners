@@ -73,7 +73,7 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh dashboard` | Start the web dashboard (see *Dashboard*); also `passwd`, `status`, `logs`, `down` |
 | `./run.sh cache` | Show the Docker Hub mirror, cache server and shared tool cache (see *Caches*) |
 | `./run.sh usage` | How long the runners worked, per job, repository and runner (see *Usage report*) |
-| `./run.sh cleanup` | Free disk space used by the DinD build caches now |
+| `./run.sh cleanup` | Free disk space now: everything unused in the runners' Docker daemons, old images and build cache (same as the dashboard's *Disk cleanup* button) |
 | `./run.sh cron install` | Run the cleanup automatically every day at 04:17 (`remove` / `status` also available) |
 | `./run.sh limits` | Show the CPU and memory limits the runners get on this host |
 | `./run.sh swap 8G` | Add a swap file so a job that overshoots the RAM slows down instead of being killed (needs sudo) |
@@ -87,7 +87,9 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 ./run.sh cron status
 ```
 
-`scripts/cleanup.sh` prunes the sidecars' private Docker daemons: everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, including unused volumes), so it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
+**Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon, and on the host the old images of this stack and the build cache. Whatever a running job uses stays. Nothing has to be configured.
+
+**The daily cleanup** (`./run.sh cron install`) keeps the caches warm: it only removes what is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, and unused volumes), and if the disk is still at 95% or more after that, everything unused. So it also acts as a safety net before the disk is full.
 
 On the host's own Docker it only removes **images of this stack** (label `io.gh-runners.image`) that no container uses and that are not the configured ones, for example the image an update replaced, plus build cache older than 7 days (`CLEANUP_BUILD_CACHE_KEEP`). Other images on the host are never touched; `CLEANUP_HOST=0` turns this part off. `./run.sh update` runs it after every update.
 
