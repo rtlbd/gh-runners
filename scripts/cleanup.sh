@@ -6,12 +6,14 @@
 #
 # Normal run: remove everything unused that is older than CLEANUP_KEEP (default 24h).
 # Disk pressure: when the Docker disk is at or above CLEANUP_DISK_PERCENT (default 70%),
-# prune harder - everything unused that is older than CLEANUP_PRESSURE_KEEP (default 2h),
-# including unused volumes. Anything younger is kept so that jobs that are running right now
-# do not lose images they have just built.
+# prune harder - everything unused that is older than CLEANUP_PRESSURE_KEEP (default 2h), and
+# unused volumes; still at or above CLEANUP_EMERGENCY_PERCENT (default 95%) afterwards, everything
+# unused whatever its age. The age limits keep images that running jobs have just built; the
+# emergency pass gives that up, because a full disk fails every job anyway.
 #
 # Install the daily schedule with:  ./run.sh cron install
-# Settings can be put in .env (CLEANUP_KEEP, CLEANUP_DISK_PERCENT, CLEANUP_PRESSURE_KEEP).
+# Settings can be put in .env (CLEANUP_KEEP, CLEANUP_DISK_PERCENT, CLEANUP_PRESSURE_KEEP,
+# CLEANUP_EMERGENCY_PERCENT).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,6 +28,7 @@ fi
 KEEP="${CLEANUP_KEEP:-24h}"
 PRESSURE="${CLEANUP_DISK_PERCENT:-70}"
 PRESSURE_KEEP="${CLEANUP_PRESSURE_KEEP:-2h}"
+EMERGENCY="${CLEANUP_EMERGENCY_PERCENT:-95}"
 
 log() { printf '[%s] %s\n' "$(date -Is)" "$*"; }
 
@@ -76,22 +79,36 @@ if (( ${#dinds[@]} == 0 )); then
   exit 0
 fi
 
+# prune_dinds UNTIL [volumes]: everything unused in every sidecar daemon that is older than UNTIL
+# ("" = whatever its age). Docker refuses an "until" filter together with --volumes, so unused
+# volumes are pruned in a separate step (volumes have no age filter; one in use is never removed).
+prune_dinds() {
+  local until="$1" volumes="${2:-}" svc filter=()
+  [[ -n "$until" ]] && filter=(--filter "until=${until}")
+  for svc in "${dinds[@]}"; do
+    log "pruning ${svc}"
+    docker compose exec -T "$svc" docker system prune -af "${filter[@]+"${filter[@]}"}" >/dev/null \
+      || log "warning: pruning ${svc} failed"
+    if [[ -n "$volumes" ]]; then
+      docker compose exec -T "$svc" docker volume prune -af >/dev/null \
+        || log "warning: pruning volumes of ${svc} failed"
+    fi
+  done
+}
+
 before="$(disk_percent)"
-keep="$KEEP"
-extra=()
 if (( before >= PRESSURE )); then
-  log "disk is at ${before}% (limit ${PRESSURE}%): pruning harder, keeping only the last ${PRESSURE_KEEP}"
-  keep="$PRESSURE_KEEP"
-  extra=(--volumes)
+  log "disk is at ${before}% (limit ${PRESSURE}%): pruning harder, keeping only the last ${PRESSURE_KEEP}, and unused volumes"
+  prune_dinds "$PRESSURE_KEEP" volumes
+  # Still (nearly) full: also what is younger. Images a running job uses are kept by Docker.
+  if (( $(disk_percent) >= EMERGENCY )); then
+    log "disk is still at $(disk_percent)% (emergency limit ${EMERGENCY}%): pruning everything unused, whatever its age"
+    prune_dinds "" volumes
+  fi
 else
   log "disk is at ${before}%: pruning everything unused older than ${KEEP}"
+  prune_dinds "$KEEP"
 fi
-
-for svc in "${dinds[@]}"; do
-  log "pruning ${svc}"
-  docker compose exec -T "$svc" docker system prune -af "${extra[@]+"${extra[@]}"}" --filter "until=${keep}" \
-    || log "warning: pruning ${svc} failed"
-done
 
 # Old per-job scratch files in the shared work volume (older than a day).
 for svc in "${runners[@]}"; do

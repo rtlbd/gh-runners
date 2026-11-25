@@ -87,7 +87,7 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 ./run.sh cron status
 ```
 
-`scripts/cleanup.sh` prunes the sidecars' private Docker daemons: everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, including unused volumes), so it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
+`scripts/cleanup.sh` prunes the sidecars' private Docker daemons: everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, and unused volumes); if the disk is still at 95% or more after that, it removes everything unused whatever its age (`CLEANUP_EMERGENCY_PERCENT`). So it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
 
 On the host's own Docker it only removes **images of this stack** (label `io.gh-runners.image`) that no container uses and that are not the configured ones, for example the image an update replaced, plus build cache older than 7 days (`CLEANUP_BUILD_CACHE_KEEP`). Other images on the host are never touched; `CLEANUP_HOST=0` turns this part off. `./run.sh update` runs it after every update.
 
