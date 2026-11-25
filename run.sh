@@ -27,6 +27,16 @@ die() { echo "error: $*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
 docker compose version >/dev/null 2>&1 || die "docker compose v2 is required"
 
+# Compose builds through `docker buildx bake` (parallel builds, better caching) when buildx is
+# new enough (0.17+); otherwise it builds the classic way. COMPOSE_BAKE in .env wins.
+buildx_bake_ok() {
+  local v
+  v="$(docker buildx version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+' | head -n1)" || return 1
+  v="${v#v}"
+  [[ -n "$v" ]] && (( ${v%%.*} > 0 || ${v#*.} >= 17 ))
+}
+if [[ -z "${COMPOSE_BAKE:-}" ]] && buildx_bake_ok; then export COMPOSE_BAKE=true; fi
+
 configure() {
   [[ -f .env ]] && return 0
   local org="${ORG_NAME:-}" pat="${ORG_PAT:-}"
