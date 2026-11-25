@@ -254,6 +254,26 @@ cron_hint() {
     || echo "Tip: run './run.sh cron install' to clean the build caches daily, otherwise the disk fills up."
 }
 
+# RUNNER_IMAGE / DASHBOARD_IMAGE: use an image published by a release (GitHub Container Registry)
+# instead of building it here. Pulls it when it is missing, or always with "always".
+release_image() { # release_image VAR IMAGE missing|always
+  local var="$1" img="$2" when="$3"
+  [[ "$img" =~ ^[a-z0-9][a-z0-9._/:@-]*$ && "$img" != *: ]] \
+    || die "${var} must be a lowercase image name such as ghcr.io/owner/gh-runners:1.2.0 (got '${img}')"
+  if [[ "$when" == always ]] || ! docker image inspect "$img" >/dev/null 2>&1; then
+    echo "Pulling ${img} ..."
+    docker pull -q "$img" >/dev/null || die "could not pull ${img}. Check the name and tag; a private package needs: docker login ghcr.io"
+  fi
+}
+
+# A released runner image must have the job hooks this checkout uses (older releases do not).
+check_runner_image() {
+  local img="$1"
+  docker run --rm --entrypoint sh "$img" -c \
+    'test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh && test -x /opt/ghr/toolcache-pull.sh' \
+    || die "${img} is older than this checkout (job hooks missing). Use the release that matches it: git describe --tags"
+}
+
 # The dashboard is its own compose project (dashboard/docker-compose.yml).
 dash() { docker compose --env-file .env -f dashboard/docker-compose.yml "$@"; }
 
@@ -278,7 +298,12 @@ dashboard_cmd() {
   if [[ "${1:-up}" != "up" || "$https" == 1 ]]; then export COMPOSE_PROFILES=https; fi
   case "${1:-up}" in
     up)
-      dash up -d --build --remove-orphans
+      if [[ -n "${DASHBOARD_IMAGE:-}" ]]; then
+        release_image DASHBOARD_IMAGE "$DASHBOARD_IMAGE" always
+        dash up -d --no-build --remove-orphans
+      else
+        dash up -d --build --remove-orphans
+      fi
       echo "Waiting for the dashboard..."
       for _ in $(seq 1 30); do
         dash exec -T dashboard /app/dashboard version >/dev/null 2>&1 && break
@@ -350,10 +375,17 @@ cache_setup() {
   else
     unset CACHE_SERVER_URL
   fi
+  [[ "${JOB_CLEANUP:-1}" =~ ^[01]$ ]] || die "JOB_CLEANUP must be 0 or 1 (got '${JOB_CLEANUP}')"
   if [[ "${SHARED_TOOLCACHE:-1}" != 0 ]]; then
-    export HOOK_JOB_STARTED=/opt/ghr/toolcache-pull.sh HOOK_JOB_COMPLETED=/opt/ghr/toolcache-push.sh
+    export HOOK_JOB_STARTED=/opt/ghr/toolcache-pull.sh TOOLCACHE_SYNC=1
   else
-    unset HOOK_JOB_STARTED HOOK_JOB_COMPLETED
+    unset HOOK_JOB_STARTED; export TOOLCACHE_SYNC=0
+  fi
+  # After every job: publish new tool versions (above) and free the disk the job used.
+  if [[ "$TOOLCACHE_SYNC" == 1 || "${JOB_CLEANUP:-1}" == 1 ]]; then
+    export HOOK_JOB_COMPLETED=/opt/ghr/job-completed.sh
+  else
+    unset HOOK_JOB_COMPLETED
   fi
 }
 
@@ -386,14 +418,24 @@ start() {
   calc_limits "$n"
   local surplus
   surplus="$(surplus_services "$n")"
-  if [[ "$mode" == "update" ]]; then docker compose build --pull; fi
+  local build=--build
+  if [[ -n "${RUNNER_IMAGE:-}" ]]; then
+    # A released image: pulled (always on update), never built here.
+    release_image RUNNER_IMAGE "$RUNNER_IMAGE" "$([[ "$mode" == update ]] && echo always || echo missing)"
+    check_runner_image "$RUNNER_IMAGE"
+    build=--no-build
+  elif [[ "$mode" == "update" ]]; then
+    docker compose build --pull
+  fi
   # shellcheck disable=SC2046
-  docker compose up -d --build --remove-orphans $(wanted_services "$n")
+  docker compose up -d "$build" --remove-orphans $(wanted_services "$n")
   if [[ -n "${surplus// /}" ]]; then
     # shellcheck disable=SC2086
     docker compose rm -sf $surplus >/dev/null 2>&1 || true
   fi
   wait_ready "$n"
+  # An update leaves the previous image behind; remove it (only unused images of this stack).
+  if [[ "$mode" == "update" ]]; then ./scripts/cleanup.sh --host || true; fi
   cron_hint
 }
 

@@ -6,6 +6,9 @@
 ARG BASE_TAG=ubuntu-noble
 FROM myoung34/github-runner:${BASE_TAG}
 
+# Marks the images of this stack: ./run.sh cleanup removes old ones and never touches others.
+LABEL io.gh-runners.image=runner
+
 USER root
 
 RUN apt-get update \

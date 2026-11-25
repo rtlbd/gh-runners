@@ -2,11 +2,20 @@
 # It is a separate compose project, so `./run.sh down` and scaling never stop the dashboard.
 name: gh-runners-dashboard
 
+# Container logs are rotated (the same settings as the runners).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   dashboard:
     build: .
-    image: gh-runners-dashboard:local
+    # DASHBOARD_IMAGE (.env): a released image, e.g. ghcr.io/OWNER/gh-runners-dashboard:1.2.0.
+    image: ${DASHBOARD_IMAGE:-gh-runners-dashboard:local}
     restart: unless-stopped
+    logging: *logging
     env_file: ../.env            # ORG_NAME, ORG_PAT, USAGE_TOKEN, TZ, USAGE_* ...
     environment:
       RUNNERS_DIR: /opt/gh-runners
@@ -33,6 +42,7 @@ services:
     image: nginx:1.31.9-alpine3.24
     profiles: ["https"]
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - dashboard
     ports:

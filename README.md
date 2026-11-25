@@ -68,7 +68,7 @@ runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
 | `./run.sh scale N` | Run **N runners at the same time** (1-10); remembered in `.env` |
 | `./run.sh status` | Show the configured runner count and container state |
 | `./run.sh logs` | Follow logs |
-| `./run.sh update` | Pull newer base images, rebuild, restart |
+| `./run.sh update` | Pull newer base images, rebuild (or pull the release image, see *Release images*), restart, remove the replaced image |
 | `./run.sh down` | Stop and remove containers (volumes are kept) |
 | `./run.sh dashboard` | Start the web dashboard (see *Dashboard*); also `passwd`, `status`, `logs`, `down` |
 | `./run.sh cache` | Show the Docker Hub mirror, cache server and shared tool cache (see *Caches*) |
@@ -87,7 +87,13 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 ./run.sh cron status
 ```
 
-`scripts/cleanup.sh` only prunes the sidecars' private Docker daemons, never the host's. It removes everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, including unused volumes), so it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
+`scripts/cleanup.sh` prunes the sidecars' private Docker daemons: everything unused that is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, including unused volumes), so it also acts as a safety net before the disk is full. Tune it with `CLEANUP_KEEP`, `CLEANUP_DISK_PERCENT` and `CLEANUP_PRESSURE_KEEP` in `.env`.
+
+On the host's own Docker it only removes **images of this stack** (label `io.gh-runners.image`) that no container uses and that are not the configured ones, for example the image an update replaced, plus build cache older than 7 days (`CLEANUP_BUILD_CACHE_KEEP`). Other images on the host are never touched; `CLEANUP_HOST=0` turns this part off. `./run.sh update` runs it after every update.
+
+**After every job** (on by default, `JOB_CLEANUP=0` turns it off) the runner removes the job's checkout and temporary files, and the stopped containers, unused networks and anonymous volumes in its Docker daemon. When a runner starts it also removes everything a previous job left behind, including containers that were still running (a job that was cancelled or killed). Downloaded actions, images and the build cache are kept, so the next build stays fast; the daily cleanup takes care of those. This only ever talks to the runner's own sidecar daemon, never the host's.
+
+**Container logs** are rotated: at most 3 files of 10 MB per container (`LOG_MAX_FILES`, `LOG_MAX_SIZE`). New settings apply when the containers are recreated (`./run.sh up`, `./run.sh dashboard`).
 
 ## Configuration
 
@@ -279,6 +285,30 @@ Read this before turning it on, because it is not a supported GitHub feature:
 - Every runner keeps its own copy and the volume is only a store between jobs, so nothing changes under a running job. (Sharing the directory live would let one runner delete a version another is using, because the actions rewrite a version directory while installing.) Entries are published atomically and never modified.
 - It uses disk once in the volume plus once per runner, and never fails a job. Reset it with `docker volume rm <project>_toolcache` while the stack is down; `SHARED_TOOLCACHE=0` turns it off.
 - A job can add a tool directory that later jobs on any runner then use, the same trust boundary as a runner's own cache that already persists between jobs.
+
+## Release images
+
+Building the runner image takes several minutes on every server. Instead, a release publishes both images to the GitHub Container Registry and the server only pulls them.
+
+**Publish (maintainers).** Create a GitHub release with a tag such as `v1.2.0`. The *Release images* workflow runs the same checks as every push, then builds and pushes:
+
+| Image | Tags |
+|---|---|
+| `ghcr.io/OWNER/gh-runners` | `1.2.0`, `1.2`, `1`, `latest` |
+| `ghcr.io/OWNER/gh-runners-dashboard` | `1.2.0`, `1.2`, `1`, `latest` |
+
+`OWNER` is the organization or user that owns this repository, in lowercase. A pre-release (`v1.3.0-rc.1`) only gets its own tag; `v0.x` releases get no major tag. Only `linux/amd64` is built. A new package is private until you change it: *Packages* > the package > *Package settings* > *Change visibility*, or log the server in instead (`docker login ghcr.io` with a token that has `read:packages`).
+
+**Use on a server.** Check out the matching release and set the images in `.env`:
+
+```bash
+git fetch --tags && git checkout v1.2.0
+# .env
+RUNNER_IMAGE=ghcr.io/OWNER/gh-runners:1.2.0
+DASHBOARD_IMAGE=ghcr.io/OWNER/gh-runners-dashboard:1.2.0
+```
+
+`./run.sh` and `./run.sh dashboard` then pull these images instead of building (`./run.sh update` always pulls again, so a moving tag such as `1.2` picks up patch releases). Keep the checkout and the image on the same release: `run.sh` refuses a runner image that lacks the hooks the checkout uses. Remove the two lines to build locally again.
 
 ## Security considerations
 
