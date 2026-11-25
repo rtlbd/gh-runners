@@ -1,6 +1,6 @@
 #!/bin/bash
 # The checks are written as eval '...' on purpose: they are evaluated when check runs.
-# shellcheck disable=SC2016,SC2329
+# shellcheck disable=SC2016,SC2317,SC2329
 # Tests for release_image / check_runner_image in run.sh (RUNNER_IMAGE, DASHBOARD_IMAGE) and for
 # with_tag in scripts/cleanup.sh. A fake `docker` records the calls; nothing is pulled.
 set -u

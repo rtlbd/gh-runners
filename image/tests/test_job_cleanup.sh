@@ -1,6 +1,6 @@
 #!/bin/bash
 # The checks are written as eval '...' on purpose: they are evaluated when check runs.
-# shellcheck disable=SC2016,SC2329
+# shellcheck disable=SC2016,SC2317,SC2329
 # Tests for image/job-cleanup.sh and image/job-completed.sh. A fake `docker` on PATH records the
 # calls, so no real container is ever touched, wherever this runs (also inside a runner job).
 set -u
