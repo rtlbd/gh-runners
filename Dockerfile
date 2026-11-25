@@ -11,7 +11,10 @@ LABEL io.gh-runners.image=runner
 
 USER root
 
+# The base image is not rebuilt for every Ubuntu security update: install them here (the image
+# scan in CI fails on fixable critical vulnerabilities).
 RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       build-essential pkg-config libssl-dev \
       ca-certificates curl git jq unzip zip openssl sudo procps iproute2 \
@@ -22,8 +25,9 @@ RUN apt-get update \
 
 # Docker CLI + compose + buildx. The daemon is NOT here: jobs talk to the
 # per-runner DinD sidecar via DOCKER_HOST (see docker-compose.yml).
-COPY --from=docker:27-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker:27-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
+# Docker 29 clients work with the Docker 27 DinD daemons (they negotiate the API version).
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 
 RUN docker --version && docker compose version && docker buildx version
 

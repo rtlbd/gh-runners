@@ -1,0 +1,11 @@
+# Dockerfile lint (hadolint), run by CI on Dockerfile and dashboard/Dockerfile.
+# Any warning fails the check, except these deliberate choices:
+failure-threshold: warning
+ignored:
+  # The runner image runs as root: the base image (myoung34/github-runner) registers the
+  # runner and manages it as root. Jobs use their own DinD daemon, not the host's Docker.
+  - DL3002
+  # apt/apk package versions are not pinned: Ubuntu and Alpine drop old versions from their
+  # mirrors, so pinned builds break. The base images themselves are pinned by tag.
+  - DL3008
+  - DL3018

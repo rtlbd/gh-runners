@@ -5,11 +5,50 @@ on:
   pull_request:
   # The release workflow runs these checks before it publishes images.
   workflow_call:
+  # Weekly, so vulnerabilities published since the last push still show up.
+  schedule:
+    - cron: "23 3 * * 1"
 
 permissions:
   contents: read
 
+# Tool versions (pinned, so a new release of a tool cannot break or change CI by itself).
+env:
+  STATICCHECK_VERSION: v0.8.2
+  GOVULNCHECK_VERSION: v1.10.0
+  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12
+  HADOLINT_IMAGE: hadolint/hadolint:v2.14.0
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.0
+  TRIVY_IMAGE: aquasec/trivy:0.69.3
+
 jobs:
+  lint:
+    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The secret scan reads the whole history: a token removed in a later commit is still public.
+          fetch-depth: 0
+
+      - name: Shellcheck
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
+          shellcheck run.sh scripts/*.sh image/*.sh image/tests/*.sh
+
+      - name: Workflow lint (actionlint)
+        run: docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT_IMAGE" -color
+
+      - name: Dockerfile lint (hadolint)
+        run: |
+          for f in Dockerfile dashboard/Dockerfile; do
+            echo "== $f"
+            docker run --rm -i -v "$PWD/.hadolint.yaml:/.config/hadolint.yaml:ro" "$HADOLINT_IMAGE" \
+              hadolint --config /.config/hadolint.yaml - < "$f"
+          done
+
+      - name: Secret scan (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git --no-banner --redact -v /repo
+
   compose:
     # Pushes (only people with write access can make them) use the self-hosted runners when
     # the RUNS_ON variable is set. Pull requests, which can come from forks and run code that
@@ -56,10 +95,8 @@ jobs:
           bash image/tests/test_limits.sh
           python3 -I image/tests/test_patch_runner.py
 
-      - name: Shellcheck
-        run: |
-          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
-          shellcheck run.sh scripts/*.sh image/*.sh image/tests/*.sh
+      - name: Vulnerability scan (Trivy)
+        run: ./scripts/scan-image.sh gh-runners:local
 
   dashboard:
     runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
@@ -76,10 +113,35 @@ jobs:
           # home connection and often fails half-way; `go mod download` takes about a minute.
           cache: false
 
-      - name: Vet and test
+      - name: Format and modules
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "::error::not gofmt-formatted (run gofmt -w .):"; echo "$unformatted"; exit 1; fi
+          go mod tidy -diff
+          go mod verify
+
+      - name: Vet and static analysis
         run: |
           go vet ./...
-          go test -count=1 ./...
+          go install "honnef.co/go/tools/cmd/staticcheck@${STATICCHECK_VERSION}"
+          "$(go env GOPATH)/bin/staticcheck" ./...
+
+      - name: Build
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dashboard" .
+
+      - name: Test (race detector, coverage)
+        run: |
+          go test -count=1 -race -coverprofile="$RUNNER_TEMP/cover.out" ./...
+          total="$(go tool cover -func="$RUNNER_TEMP/cover.out" | awk '/^total:/ {print $3}')"
+          echo "### Dashboard test coverage: ${total}" >> "$GITHUB_STEP_SUMMARY"
+          # A floor, so a large untested change is noticed. Raise it as coverage grows.
+          awk -v t="${total%\%}" 'BEGIN { if (t + 0 < 70) { print "::error::coverage " t "% is below 70%"; exit 1 } }'
+
+      - name: Go vulnerability check (govulncheck)
+        # Binary mode: checks the standard library and every module compiled into the dashboard.
+        run: |
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          "$(go env GOPATH)/bin/govulncheck" -mode=binary "$RUNNER_TEMP/dashboard"
 
       - uses: actions/setup-node@v4
         with:
@@ -89,5 +151,24 @@ jobs:
         run: node --check web/app.js
 
       - name: Build dashboard image
-        run: docker build -t gh-runners-dashboard:ci .
+        run: docker build --build-arg VERSION=ci -t gh-runners-dashboard:ci .
+
+      - name: Image smoke test
+        run: |
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.gh-runners.image" }}' gh-runners-dashboard:ci)" = dashboard
+          test "$(docker run --rm gh-runners-dashboard:ci version)" = ci
+          docker rm -f dash-smoke >/dev/null 2>&1 || true
+          docker run -d --name dash-smoke gh-runners-dashboard:ci >/dev/null
+          trap 'docker logs dash-smoke 2>&1 | tail -20; docker rm -f dash-smoke >/dev/null' EXIT
+          for _ in $(seq 1 30); do
+            if [ "$(docker exec dash-smoke wget -qO- http://127.0.0.1:8090/healthz 2>/dev/null)" = ok ]; then
+              echo "dashboard answers /healthz"; exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the dashboard container did not answer /healthz"; exit 1
+
+      - name: Vulnerability scan (Trivy)
+        working-directory: .
+        run: ./scripts/scan-image.sh gh-runners-dashboard:ci
 

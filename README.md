@@ -286,6 +286,18 @@ Read this before turning it on, because it is not a supported GitHub feature:
 - It uses disk once in the volume plus once per runner, and never fails a job. Reset it with `docker volume rm <project>_toolcache` while the stack is down; `SHARED_TOOLCACHE=0` turns it off.
 - A job can add a tool directory that later jobs on any runner then use, the same trust boundary as a runner's own cache that already persists between jobs.
 
+## Continuous integration
+
+Every push and pull request runs `.github/workflows/validate.yml` (and every Monday, so newly published vulnerabilities show up). A release runs the same checks before it publishes images.
+
+| Job | Checks |
+|---|---|
+| `lint` | shellcheck (all scripts), actionlint (workflows), hadolint (both Dockerfiles, exceptions in `.hadolint.yaml`), gitleaks (secrets in the whole git history) |
+| `compose` | compose files, runner image build, image helpers, shell tests, Trivy scan of the runner image |
+| `dashboard` | gofmt, `go mod tidy`/`verify`, `go vet`, staticcheck, build, tests with the race detector and a 70% coverage floor (coverage in the job summary), govulncheck, web assets, image build, smoke test (`/healthz`), Trivy scan |
+
+The image scan (`scripts/scan-image.sh`, also usable on a server) fails on **critical** vulnerabilities that have a fix and lists **high** ones in the job summary. Fix a failure by rebuilding or updating the base image; a finding that does not apply goes in `.trivyignore` with a comment saying why. Tool versions are pinned at the top of the workflow.
+
 ## Release images
 
 Building the runner image takes several minutes on every server. Instead, a release publishes both images to the GitHub Container Registry and the server only pulls them.
