@@ -31,6 +31,7 @@ type App struct {
 	now        func() time.Time // the clock of the two-factor checks (tests move it)
 	tasks      *Tasks
 	limiter    *Limiter
+	reserve    *Reserve // disk space kept back for a full disk (reserve.go)
 	loc        *time.Location
 
 	mu        sync.Mutex
@@ -70,6 +71,7 @@ func newApp(cfg Config, db *sql.DB) *App {
 		a.access = newAccess(cfg.AccessTeam, cfg.AccessAUD)
 	}
 	a.alerts = newAlerts(a, cfg.Alerts)
+	a.reserve = newReserve(cfg.DataDir)
 	a.backups = &Backups{app: a}
 	return a
 }

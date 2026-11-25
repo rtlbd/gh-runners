@@ -167,6 +167,9 @@ func main() {
 		log.Fatal(err)
 	}
 	db, err := openDB(cfg.DataDir)
+	if err != nil && newReserve(cfg.DataDir).Release("cannot open the database: "+err.Error()) {
+		db, err = openDB(cfg.DataDir) // a full disk: the reserve gives SQLite room to start
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -262,6 +265,11 @@ func serve(cfg Config, db *sql.DB) {
 	go app.housekeeping(ctx)
 	go app.alerts.Loop(ctx)
 	go app.backups.Loop(ctx)
+	app.reserve.Check()
+	go app.reserve.Loop(ctx, func() {
+		app.alerts.Event(ctx, "disk:full", "Server disk is full",
+			"The dashboard gave back its 64 MB reserve so that it keeps working. Run Disk cleanup (Runners).", time.Hour)
+	})
 	if ch := app.alerts.Channels(); len(ch) > 0 {
 		log.Printf("alerts go to: %s", strings.Join(ch, ", "))
 	} else {

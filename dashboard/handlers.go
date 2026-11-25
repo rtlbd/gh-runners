@@ -280,6 +280,10 @@ func (a *App) handleScale(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	switch op := r.PathValue("op"); op {
 	case "cleanup":
+		// On a (nearly) full disk Docker needs room to work: give it the reserve.
+		if free, err := a.reserve.freeBytes(); err == nil && free < reserveHigh {
+			a.reserve.Release("disk cleanup on a nearly full disk")
+		}
 		a.startTask(w, r, "cleanup", "cleanup")
 	case "update":
 		a.startTask(w, r, "update", "update")

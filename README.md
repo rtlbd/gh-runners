@@ -89,6 +89,8 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 
 **Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon, and on the host the old images of this stack and the build cache. Whatever a running job uses stays. Nothing has to be configured.
 
+**A full disk does not lock you out.** The dashboard keeps 64 MB in reserve in its data volume and gives it back when the disk is (nearly) full, so it still starts, accepts your sign-in and runs *Disk cleanup* at 100%; it takes the reserve again once there is room. It also sends a *Server disk is full* alert.
+
 **The daily cleanup** (`./run.sh cron install`) keeps the caches warm: it only removes what is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, and unused volumes), and if the disk is still at 95% or more after that, everything unused. So it also acts as a safety net before the disk is full.
 
 On the host's own Docker it only removes **images of this stack** (label `io.gh-runners.image`) that no container uses and that are not the configured ones, for example the image an update replaced, plus build cache older than 7 days (`CLEANUP_BUILD_CACHE_KEEP`). Other images on the host are never touched; `CLEANUP_HOST=0` turns this part off. `./run.sh update` runs it after every update.
