@@ -1,7 +1,10 @@
 name: Validate
 
 on:
+  # Pushes to main, and every pull request. A push to another branch is covered by its pull
+  # request; running both would build every commit twice on the same runners.
   push:
+    branches: [main]
   pull_request:
   # The release workflow runs these checks before it publishes images.
   workflow_call:
@@ -23,7 +26,7 @@ env:
 
 jobs:
   lint:
-    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,11 +53,12 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" "$GITLEAKS_IMAGE" git --no-banner --redact -v /repo
 
   compose:
-    # Pushes (only people with write access can make them) use the self-hosted runners when
-    # the RUNS_ON variable is set. Pull requests, which can come from forks and run code that
-    # a stranger wrote, ALWAYS use GitHub-hosted runners: this repository is public.
-    # With RUNS_ON unset, or not shared with this repository, everything is GitHub-hosted.
-    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    # Runs on the self-hosted runners (the RUNS_ON variable) for pushes to main, the weekly run and for
+    # pull requests from a branch of this repository: only people with write access can make those. Pull requests
+    # from forks and from Dependabot run code that a stranger wrote, so they ALWAYS use GitHub-hosted
+    # runners: this repository is public. With RUNS_ON unset, or not shared with this repository,
+    # everything is GitHub-hosted.
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -100,7 +104,7 @@ jobs:
         run: ./scripts/scan-image.sh gh-runners:local
 
   dashboard:
-    runs-on: ${{ github.event_name == 'push' && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: dashboard
