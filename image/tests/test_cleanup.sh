@@ -16,6 +16,16 @@ cat > "$T/bin/docker" <<'F'
 #!/bin/bash
 echo "docker $*" >> "$CALLS"
 if [[ "$1 $2 $3" == "compose ps --services" ]]; then printf 'dind-1\ndind-2\nrunner-1\nregistry-mirror\n'; exit 0; fi
+# Volumes of the stack: pairs 1 and 2 run; 3 and 10 were scaled down; 4 is only stopped (in use).
+if [[ "$1 $2" == "volume ls" ]]; then
+  [[ "$*" == *"label=com.docker.compose.project=gh-runners"* ]] || exit 0
+  printf '%s\n' "gh-runners_dind-1-data dind-1-data" "gh-runners_work-1 work-1" "gh-runners_dind-2-data dind-2-data" \
+    "gh-runners_dind-3-data dind-3-data" "gh-runners_work-3 work-3" "gh-runners_dind-10-data dind-10-data" \
+    "gh-runners_dind-4-data dind-4-data" "gh-runners_toolcache toolcache" "gh-runners_registry-data registry-data" \
+    "gh-runners_cache-data cache-data" "gh-runners_dind-x-data dind-x-data"
+  exit 0
+fi
+if [[ "$1 $2" == "volume rm" && "$3" == *dind-4-data ]]; then echo "volume is in use" >&2; exit 1; fi
 if [[ "$*" == *--volumes* && "$*" == *until=* ]]; then
   echo 'ERROR: The "until" filter is not supported with "--volumes"' >&2; exit 1
 fi
@@ -36,7 +46,7 @@ run() { # run "DISK LEVELS" [VAR=VALUE ...] [-- SCRIPT ARGS]
   while (( $# )) && [[ "$1" != -- ]]; do vars+=("$1"); shift; done
   [[ "${1:-}" == -- ]] && { shift; args=("$@"); }
   : > "$CALLS"; rm -f "$DFN"
-  env PATH="$T/bin:$PATH" DISK="$disk" "${vars[@]}" "$T/repo/scripts/cleanup.sh" "${args[@]}" > "$T/out" 2>&1
+  env PATH="$T/bin:$PATH" DISK="$disk" COMPOSE_PROJECT_NAME=gh-runners "${vars[@]}" "$T/repo/scripts/cleanup.sh" "${args[@]}" > "$T/out" 2>&1
 }
 calls() { grep -c -- "$1" "$CALLS"; }
 
@@ -70,10 +80,23 @@ check "all: every sidecar, no age limit"         test "$(calls 'exec -T dind-[12
 check "all: unused volumes in every sidecar"     test "$(calls 'exec -T dind-[12] docker volume prune -af')" = 2
 check "all: no age filter anywhere"              eval '! grep -q "until=" "$CALLS"'
 check "all: all host build cache"                test "$(calls '^docker builder prune -af$')" = 1
-check "all: only this stack's host images"       eval 'grep -q "image prune -f --filter label=io.gh-runners.image" "$CALLS" && ! grep -q "^docker image prune -af" "$CALLS" && ! grep -q "^docker system prune" "$CALLS"'
+check "all: only unused host images, never -a"  eval 'grep -q "image prune -f --filter label=io.gh-runners.image" "$CALLS" && grep -qx "docker image prune -f" "$CALLS" && ! grep -q "^docker image prune -af" "$CALLS" && ! grep -q "^docker system prune" "$CALLS"'
 check "all: no warnings"                         eval '! grep -q warning "$T/out"'
 check "./run.sh cleanup runs --all"              grep -q 'cleanup) exec ./scripts/cleanup.sh --all ;;' "$ROOT/run.sh"
 check "cron keeps the age-based cleanup"         grep -q "&& ./scripts/cleanup.sh >> " "$ROOT/run.sh"
+
+removed() { grep '^docker volume rm ' "$CALLS" | awk '{print $4}' | sort | tr '\n' ' '; }
+run "50" -- --all
+check "all: idle pairs' volumes are removed"     test "$(removed)" = "gh-runners_dind-10-data gh-runners_dind-3-data gh-runners_dind-4-data gh-runners_work-3 "
+check "all: running pairs' volumes are kept"     eval '! grep -qE "volume rm gh-runners_(dind-[12]-data|work-1)$" "$CALLS"'
+check "all: shared volumes are never removed"    eval '! grep -qE "volume rm .*(toolcache|registry-data|cache-data)" "$CALLS"'
+check "all: a volume in use is kept and quiet"   eval '! grep -q "removed gh-runners_dind-4-data" "$T/out" && grep -q "3 data volume(s) removed" "$T/out"'
+check "all: only this project's volumes"         grep -q "label=com.docker.compose.project=gh-runners" "$CALLS"
+run "50"
+check "daily: idle pairs are left alone"         test -z "$(removed)"
+check "daily: no host-wide image prune"          eval '! grep -qx "docker image prune -f" "$CALLS"'
+run "100 80"
+check "pressure: idle pairs' volumes go too"     test -n "$(removed)"
 
 run "50" -- --bogus; rc=$?
 check "unknown option is refused"                eval 'test "$rc" = 2 && ! grep -q prune "$CALLS"'

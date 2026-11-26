@@ -87,7 +87,7 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 ./run.sh cron status
 ```
 
-**Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon, and on the host the old images of this stack and the build cache. Whatever a running job uses stays. Nothing has to be configured.
+**Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon; the Docker data and work volumes of runner pairs that are not running (after scaling down they keep their whole cache); and on the host the old images of this stack, untagged images and the build cache. Whatever a running job uses stays. Nothing has to be configured.
 
 **A full disk does not lock you out.** The dashboard keeps 64 MB in reserve in its data volume and gives it back when the disk is (nearly) full, so it still starts, accepts your sign-in and runs *Disk cleanup* at 100%; it takes the reserve again once there is room. It also sends a *Server disk is full* alert.
 
