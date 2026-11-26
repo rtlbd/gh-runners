@@ -87,7 +87,9 @@ The DinD daemons keep image and build caches between jobs, which makes builds fa
 ./run.sh cron status
 ```
 
-**Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon, and on the host the old images of this stack and the build cache. Whatever a running job uses stays. Nothing has to be configured.
+**Disk cleanup now** (the dashboard's *Disk cleanup* button, or `./run.sh cleanup`) removes everything unused, whatever its age: images, build cache, stopped containers, networks and volumes in every runner's Docker daemon; the Docker data and work volumes of runner pairs that are not running (after scaling down they keep their whole cache); and on the host the old images of this stack, untagged images and the build cache. Whatever a running job uses stays. Nothing has to be configured.
+
+**A full disk does not lock you out.** The dashboard keeps 64 MB in reserve in its data volume and gives it back when the disk is (nearly) full, so it still starts, accepts your sign-in and runs *Disk cleanup* at 100%; it takes the reserve again once there is room. It also sends a *Server disk is full* alert.
 
 **The daily cleanup** (`./run.sh cron install`) keeps the caches warm: it only removes what is older than 24 hours. When the disk holding Docker's data is at or above 70% it prunes harder (everything unused older than 2 hours, and unused volumes), and if the disk is still at 95% or more after that, everything unused. So it also acts as a safety net before the disk is full.
 
@@ -329,7 +331,7 @@ DASHBOARD_IMAGE=ghcr.io/OWNER/gh-runners-dashboard:1.2.0
 - **Never use these runners for public repositories.** Pull requests from forks would execute untrusted code on your host. Keep the runner group restricted to private repositories and leave *Allow public repositories* disabled.
 - DinD containers run with `privileged: true`. They are isolated from the host's Docker daemon, but this is not a hard security boundary; run the stack on a dedicated host or VM if the machine holds sensitive data.
 - The token only registers runners. Keep `.env` private and rotate the token if it is ever exposed.
-- This repository is public, so its own workflow runs on the self-hosted runners **only for pushes** (made by people with write access), and only when `RUNS_ON` is shared with it. Pull requests always run on GitHub-hosted runners. Because the runner group must allow public repositories for this, also set *Require approval for all outside collaborators* under Actions settings, and never point other workflows triggered by pull requests at these runners.
+- This repository is public, so its own workflow runs on the self-hosted runners **only for pushes to `main`, the weekly run and pull requests from a branch of this repository** (made by people with write access), and only when `RUNS_ON` is shared with it. Pull requests from forks and from Dependabot always run on GitHub-hosted runners. Because the runner group must allow public repositories for this, also set *Require approval for all outside collaborators* under Actions settings, and never point other workflows triggered by pull requests at these runners.
 
 ## Troubleshooting
 

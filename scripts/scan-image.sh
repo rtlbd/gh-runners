@@ -5,6 +5,9 @@
 # Fails (exit 1) on CRITICAL vulnerabilities that have a fixed version: those are fixed by
 # rebuilding or by moving to a newer base image. HIGH ones are listed but do not fail. Accepted
 # findings go in .trivyignore (one CVE id per line, with a comment saying why).
+# Only vulnerabilities are scanned (not secrets in image files: that reads every file, which is slow
+# on a home server's disk, and the repository is scanned for secrets by gitleaks). The default
+# 5 minute limit was too short there, so TRIVY_TIMEOUT defaults to 30m.
 # In GitHub Actions the result is also written to the job summary. TRIVY_DOCKER_ARGS adds options
 # to the Trivy container (for example proxy settings).
 set -euo pipefail
@@ -21,6 +24,7 @@ read -r -a extra <<< "${TRIVY_DOCKER_ARGS:-}"
 ignore=()
 if [[ -f .trivyignore ]]; then cp .trivyignore "$work/.trivyignore"; ignore=(--ignorefile /work/.trivyignore); fi
 docker run --rm "${extra[@]}" -v "$work:/work" "$TRIVY_IMAGE" image --quiet --input /work/image.tar \
+  --scanners vuln --timeout "${TRIVY_TIMEOUT:-30m}" \
   --severity HIGH,CRITICAL --ignore-unfixed "${ignore[@]}" --format json --output /work/scan.json
 
 python3 - "$img" "$work/scan.json" <<'PY'
