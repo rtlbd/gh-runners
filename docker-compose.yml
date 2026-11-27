@@ -48,7 +48,7 @@ x-dind: &dind
 
 x-runner: &runner
   build: .
-  # RUNNER_IMAGE (.env): a released image, e.g. ghcr.io/OWNER/gh-runners:1.2.0, instead of building here.
+  # RUNNER_IMAGE (.env): a released image, e.g. ghcr.io/rtlbd/gh-runners:1.2.0, instead of building here.
   image: ${RUNNER_IMAGE:-gh-runners:local}
   restart: unless-stopped
   logging: *logging

@@ -259,7 +259,7 @@ cron_hint() {
 release_image() { # release_image VAR IMAGE missing|always
   local var="$1" img="$2" when="$3"
   [[ "$img" =~ ^[a-z0-9][a-z0-9._/:@-]*$ && "$img" != *: ]] \
-    || die "${var} must be a lowercase image name such as ghcr.io/owner/gh-runners:1.2.0 (got '${img}')"
+    || die "${var} must be a lowercase image name such as ghcr.io/rtlbd/gh-runners:1.2.0 (got '${img}')"
   if [[ "$when" == always ]] || ! docker image inspect "$img" >/dev/null 2>&1; then
     echo "Pulling ${img} ..."
     docker pull -q "$img" >/dev/null || die "could not pull ${img}. Check the name and tag; a private package needs: docker login ghcr.io"

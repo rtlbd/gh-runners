@@ -30,7 +30,7 @@ Each runner is paired with its own isolated Docker-in-Docker (DinD) daemon, so C
 ## Quick start
 
 ```bash
-git clone https://github.com/<owner>/gh-runners.git && cd gh-runners && ./run.sh
+git clone https://github.com/rtlbd/gh-runners.git && cd gh-runners && ./run.sh
 ```
 
 On first run `./run.sh` asks for the organization name and the token (input is hidden), writes them to a private `.env` file (mode `600`), validates the token and runner group, builds the image, starts the stack and waits until the runners are online.
@@ -310,18 +310,18 @@ Building the runner image takes several minutes on every server. Instead, a rele
 
 | Image | Tags |
 |---|---|
-| `ghcr.io/OWNER/gh-runners` | `1.2.0`, `1.2`, `1`, `latest` |
-| `ghcr.io/OWNER/gh-runners-dashboard` | `1.2.0`, `1.2`, `1`, `latest` |
+| `ghcr.io/rtlbd/gh-runners` | `1.2.0`, `1.2`, `1`, `latest` |
+| `ghcr.io/rtlbd/gh-runners-dashboard` | `1.2.0`, `1.2`, `1`, `latest` |
 
-`OWNER` is the organization or user that owns this repository, in lowercase. A pre-release (`v1.3.0-rc.1`) only gets its own tag; `v0.x` releases get no major tag. Only `linux/amd64` is built. A new package is private until you change it: *Packages* > the package > *Package settings* > *Change visibility*, or log the server in instead (`docker login ghcr.io` with a token that has `read:packages`).
+The images are published under the repository owner, `rtlbd` (registry names are lowercase). A pre-release (`v1.3.0-rc.1`) only gets its own tag; `v0.x` releases get no major tag. Only `linux/amd64` is built. A new package is private until you change it: *Packages* > the package > *Package settings* > *Change visibility*, or log the server in instead (`docker login ghcr.io` with a token that has `read:packages`).
 
 **Use on a server.** Check out the matching release and set the images in `.env`:
 
 ```bash
 git fetch --tags && git checkout v1.2.0
 # .env
-RUNNER_IMAGE=ghcr.io/OWNER/gh-runners:1.2.0
-DASHBOARD_IMAGE=ghcr.io/OWNER/gh-runners-dashboard:1.2.0
+RUNNER_IMAGE=ghcr.io/rtlbd/gh-runners:1.2.0
+DASHBOARD_IMAGE=ghcr.io/rtlbd/gh-runners-dashboard:1.2.0
 ```
 
 `./run.sh` and `./run.sh dashboard` then pull these images instead of building (`./run.sh update` always pulls again, so a moving tag such as `1.2` picks up patch releases). Keep the checkout and the image on the same release: `run.sh` refuses a runner image that lacks the hooks the checkout uses. Remove the two lines to build locally again.
