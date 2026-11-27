@@ -2,8 +2,8 @@ name: Release images
 
 # Publishing a GitHub release (tag vX.Y.Z) builds both images, after the same checks as every
 # push, and pushes them to the GitHub Container Registry:
-#   ghcr.io/OWNER/gh-runners            the runner image (Dockerfile)
-#   ghcr.io/OWNER/gh-runners-dashboard  the dashboard (dashboard/Dockerfile)
+#   ghcr.io/rtlbd/gh-runners            the runner image (Dockerfile)
+#   ghcr.io/rtlbd/gh-runners-dashboard  the dashboard (dashboard/Dockerfile)
 # Tags: X.Y.Z, X.Y, X (from 1.0) and latest; a pre-release (v1.3.0-rc.1) gets only its own tag.
 # A server then pulls them instead of building: RUNNER_IMAGE / DASHBOARD_IMAGE in .env (README).
 

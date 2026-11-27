@@ -12,7 +12,7 @@ x-logging: &logging
 services:
   dashboard:
     build: .
-    # DASHBOARD_IMAGE (.env): a released image, e.g. ghcr.io/OWNER/gh-runners-dashboard:1.2.0.
+    # DASHBOARD_IMAGE (.env): a released image, e.g. ghcr.io/rtlbd/gh-runners-dashboard:1.2.0.
     image: ${DASHBOARD_IMAGE:-gh-runners-dashboard:local}
     restart: unless-stopped
     logging: *logging
