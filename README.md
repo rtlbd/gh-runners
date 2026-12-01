@@ -331,7 +331,7 @@ DASHBOARD_IMAGE=ghcr.io/rtlbd/gh-runners-dashboard:1.2.0
 - **Never use these runners for public repositories.** Pull requests from forks would execute untrusted code on your host. Keep the runner group restricted to private repositories and leave *Allow public repositories* disabled.
 - DinD containers run with `privileged: true`. They are isolated from the host's Docker daemon, but this is not a hard security boundary; run the stack on a dedicated host or VM if the machine holds sensitive data.
 - The token only registers runners. Keep `.env` private and rotate the token if it is ever exposed.
-- This repository is public, so its own workflow runs on the self-hosted runners **only for pushes to `main`, the weekly run and pull requests from a branch of this repository** (made by people with write access), and only when `RUNS_ON` is shared with it. Pull requests from forks and from Dependabot always run on GitHub-hosted runners. Because the runner group must allow public repositories for this, also set *Require approval for all outside collaborators* under Actions settings, and never point other workflows triggered by pull requests at these runners.
+- This repository's own workflows (validation, release images) run on `RUNS_ON`, the self-hosted runners, for every event including Dependabot pull requests; unset falls back to GitHub-hosted runners. That is safe only while the repository stays private. If it is ever made public, move pull-request jobs back to GitHub-hosted runners first, or fork pull requests would run on your host.
 
 ## Troubleshooting
 

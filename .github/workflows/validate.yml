@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+# Runners: every job (also for Dependabot pull requests and when the release workflow calls this one)
+# runs on RUNS_ON, the self-hosted runners; unset falls back to GitHub-hosted ubuntu-latest.
+# This repository is private, so pull requests come only from people with access to it.
+
 # Tool versions (pinned, so a new release of a tool cannot break or change CI by itself).
 env:
   STATICCHECK_VERSION: v0.8.2
@@ -26,7 +30,7 @@ env:
 
 jobs:
   lint:
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,7 +62,7 @@ jobs:
     # from forks and from Dependabot run code that a stranger wrote, so they ALWAYS use GitHub-hosted
     # runners: this repository is public. With RUNS_ON unset, or not shared with this repository,
     # everything is GitHub-hosted.
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,7 +108,7 @@ jobs:
         run: ./scripts/scan-image.sh gh-runners:local
 
   dashboard:
-    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) && fromJSON(vars.RUNS_ON || '"ubuntu-latest"') || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: dashboard
