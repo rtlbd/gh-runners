@@ -213,6 +213,8 @@ main { padding: 16px; padding-bottom: calc(var(--nav-h) + 24px + env(safe-area-i
   font-size: 13px; display: grid; gap: 3px; min-width: 0;
 }
 .job .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .repo { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.job .repo a, .meta a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .job.active { border-color: color-mix(in srgb, var(--busy) 45%, var(--border)); background: var(--busy-soft); }
 .ctrs { display: grid; gap: 8px; }
 .ctr { display: grid; grid-template-columns: 70px 1fr; gap: 4px 10px; font-size: 13px; align-items: center; }

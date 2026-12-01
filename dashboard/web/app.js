@@ -227,14 +227,20 @@ function alerts(ov) {
 function kpi(label, value, sub, cls = '') {
   return `<div class="kpi ${cls}"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
 }
+// "owner/repo" of a job, linked to its run on GitHub when known (from the job-started hook).
+function repoLink(repo, url) {
+  if (!repo) return '';
+  const name = esc(repo.split('/').pop());
+  return /^https:\/\//.test(url || '') ? `<a href="${esc(url)}" target="_blank" rel="noopener" title="${esc(repo)}: open the run on GitHub">${name}</a>` : `<span title="${esc(repo)}">${name}</span>`;
+}
 function renderOverview() {
   const ov = S.ov, s = ov.summary, h = ov.host, u = ov.usage;
   const memUsed = h.memTotal - h.memAvail, diskUsed = h.diskTotal - h.diskFree;
   const loadPct = pct(h.load1, h.cpus);
   const rows = ov.pairs.filter((p) => p.state !== 'absent' || p.configured).map((p) => {
     const job = p.job && p.job.current
-      ? `<span class="nowrap">▶ ${esc(p.job.current)} · <span data-since="${esc(p.job.currentFrom)}"></span></span>`
-      : p.state === 'stopped' ? 'Not taking jobs' : p.job && p.job.last ? `Last: ${esc(p.job.last)} · ${esc(p.job.lastResult)} · ${ago(p.job.lastAt)}` : (p.runner ? `Up ${uptime(p.runner.startedAt)}` : 'Not created');
+      ? `<span class="nowrap">▶ ${p.job.repo ? `${repoLink(p.job.repo, p.job.runUrl)} · ` : ''}${esc(p.job.current)} · <span data-since="${esc(p.job.currentFrom)}"></span></span>`
+      : p.state === 'stopped' ? 'Not taking jobs' : p.job && p.job.last ? `Last: ${p.job.lastRepo ? `${repoLink(p.job.lastRepo, p.job.lastRunUrl)} · ` : ''}${esc(p.job.last)} · ${esc(p.job.lastResult)} · ${ago(p.job.lastAt)}` : (p.runner ? `Up ${uptime(p.runner.startedAt)}` : 'Not created');
     return `<div class="row"><span class="pill ${p.state}">${STATE_LABEL[p.state] || p.state}</span>
       <div class="main"><div class="title">${esc(p.name)}</div><div class="meta">${job}</div></div>
       <a class="btn sm" href="#runners">Manage</a></div>`;
@@ -289,8 +295,8 @@ function runnerCard(p) {
   const j = p.job || {};
   const long = !!(S.ov.stuckHours > 0 && j.current && validTime(j.currentFrom) && (Date.now() - new Date(j.currentFrom)) / 3600e3 >= S.ov.stuckHours);
   const job = j.current
-    ? `<div class="job active"><span class="muted">Running job${long ? ' <span class="pill warn">long-running</span>' : ''}</span><span class="name">${esc(j.current)}</span><span>for <strong data-since="${esc(j.currentFrom)}"></strong></span></div>`
-    : j.last ? `<div class="job"><span class="muted">Last job · ${ago(j.lastAt)}</span><span class="name">${esc(j.last)}</span><span><span class="pill ${(j.lastResult || '').toLowerCase() === 'succeeded' ? 'success' : 'failure'}">${esc(j.lastResult)}</span></span></div>`
+    ? `<div class="job active"><span class="muted">Running job${long ? ' <span class="pill warn">long-running</span>' : ''}</span><span class="name">${esc(j.current)}</span>${j.repo ? `<span class="repo">${repoLink(j.repo, j.runUrl)}${j.workflow ? ` · ${esc(j.workflow)}` : ''}</span>` : ''}<span>for <strong data-since="${esc(j.currentFrom)}"></strong></span></div>`
+    : j.last ? `<div class="job"><span class="muted">Last job · ${ago(j.lastAt)}</span><span class="name">${esc(j.last)}</span>${j.lastRepo ? `<span class="repo">${repoLink(j.lastRepo, j.lastRunUrl)}</span>` : ''}<span><span class="pill ${(j.lastResult || '').toLowerCase() === 'succeeded' ? 'success' : 'failure'}">${esc(j.lastResult)}</span></span></div>`
       : `<div class="job"><span class="muted">${p.state === 'idle' ? 'Waiting for a job' : 'No job yet'}</span></div>`;
   const gh = p.github ? `<div class="ctr"><span class="k">GitHub</span><span><span class="pill ${p.github.status}">${esc(p.github.status)}</span> <span class="labels">${(p.github.labels || []).map((l) => `<span>${esc(l)}</span>`).join('')}</span></span></div>` : '';
   const running = p.state !== 'stopped';

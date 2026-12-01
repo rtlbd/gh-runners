@@ -122,7 +122,7 @@ Set in `.env` (see `.env.example`):
 
 A mobile-friendly web dashboard (Go + SQLite, single container) for the whole stack:
 
-- **Runners at a glance:** how many exist, run, are busy, idle or stopped, which job each one is running and for how long, its GitHub status and labels, CPU and memory of every runner and Docker daemon, uptime and restarts.
+- **Runners at a glance:** how many exist, run, are busy, idle or stopped, which job each one is running, in which repository (with a link to the run on GitHub) and for how long, its GitHub status and labels, CPU and memory of every runner and Docker daemon, uptime and restarts.
 - **Control:** start, stop, restart or re-register a runner; **scale** to 1-10 with live output; run disk cleanup or rebuild & update; **cancel the GitHub Actions run** a runner is working on. Every action asks for confirmation (with a warning when it would cancel a running job) and is written to the activity log.
 - **Alerts** to Telegram, Discord or a webhook: a runner down, a job stuck, the disk filling up, the same job failing again and again, out-of-memory kills.
 - **Backups** of the dashboard database every day, the last seven kept, a copy sent to Telegram.

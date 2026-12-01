@@ -270,7 +270,7 @@ release_image() { # release_image VAR IMAGE missing|always
 check_runner_image() {
   local img="$1"
   docker run --rm --entrypoint sh "$img" -c \
-    'test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh && test -x /opt/ghr/toolcache-pull.sh' \
+    'test -x /opt/ghr/job-started.sh && test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh && test -x /opt/ghr/toolcache-sync.sh' \
     || die "${img} is older than this checkout (job hooks missing). Use the release that matches it: git describe --tags"
 }
 
@@ -376,11 +376,9 @@ cache_setup() {
     unset CACHE_SERVER_URL
   fi
   [[ "${JOB_CLEANUP:-1}" =~ ^[01]$ ]] || die "JOB_CLEANUP must be 0 or 1 (got '${JOB_CLEANUP}')"
-  if [[ "${SHARED_TOOLCACHE:-1}" != 0 ]]; then
-    export HOOK_JOB_STARTED=/opt/ghr/toolcache-pull.sh TOOLCACHE_SYNC=1
-  else
-    unset HOOK_JOB_STARTED; export TOOLCACHE_SYNC=0
-  fi
+  if [[ "${SHARED_TOOLCACHE:-1}" != 0 ]]; then export TOOLCACHE_SYNC=1; else export TOOLCACHE_SYNC=0; fi
+  # Before every job: tell the dashboard the job's repository and run, and pull shared tools.
+  export HOOK_JOB_STARTED=/opt/ghr/job-started.sh
   # After every job: publish new tool versions (above) and free the disk the job used.
   if [[ "$TOOLCACHE_SYNC" == 1 || "${JOB_CLEANUP:-1}" == 1 ]]; then
     export HOOK_JOB_COMPLETED=/opt/ghr/job-completed.sh

@@ -420,3 +420,38 @@ func TestStackEnvAndMemoryConfig(t *testing.T) {
 		t.Fatalf("invalid values must fall back to defaults: %+v", got)
 	}
 }
+
+func TestParseJobStateRepository(t *testing.T) {
+	ts := func(m int) time.Time { return time.Date(2026, 12, 1, 10, m, 0, 0, time.UTC) }
+	info := "ghr-job repo=acme/web-app run=4242 attempt=2 server=https://github.com workflow=CI build & test"
+	lines := []LogLine{
+		{Time: ts(0), Text: info}, // before any job: ignored
+		{Time: ts(1), Text: "2026-12-01 10:01:00Z: Running job: Unit Tests"},
+		{Time: ts(1), Text: info},
+	}
+	st := parseJobState(lines)
+	if st.Repo != "acme/web-app" || st.Workflow != "CI build & test" ||
+		st.RunURL != "https://github.com/acme/web-app/actions/runs/4242/attempts/2" {
+		t.Fatalf("current job repository: %+v", st)
+	}
+
+	lines = append(lines,
+		LogLine{Time: ts(5), Text: "2026-12-01 10:05:00Z: Job Unit Tests completed with result: Failed"},
+		LogLine{Time: ts(6), Text: "2026-12-01 10:06:00Z: Running job: Lint"}) // the next job has not said yet
+	st = parseJobState(lines)
+	if st.LastRepo != "acme/web-app" || st.LastRunURL == "" || st.Repo != "" || st.RunURL != "" {
+		t.Fatalf("a new job must not inherit the repository of the last one: %+v", st)
+	}
+
+	for _, bad := range []string{
+		"ghr-job repo=acme/web run=1 attempt=1 server=javascript:alert(1) workflow=x", // not an https link
+		"ghr-job repo=acme/web run=x attempt=1 server=https://github.com workflow=x",  // run is not a number
+		"ghr-job repo=../../etc run=1 attempt=1 server=https://github.com workflow=x", // not owner/name
+		"some step printed: ghr-job repo=a/b run=1 attempt=1 server=https://github.com workflow=x",
+	} {
+		st := parseJobState([]LogLine{{Time: ts(1), Text: "Running job: X"}, {Time: ts(2), Text: bad}})
+		if st.Repo != "" || st.RunURL != "" {
+			t.Fatalf("accepted %q: %+v", bad, st)
+		}
+	}
+}
