@@ -6,6 +6,11 @@ name: Release images
 #   ghcr.io/rtlbd/gh-runners-dashboard  the dashboard (dashboard/Dockerfile)
 # Tags: X.Y.Z, X.Y, X (from 1.0) and latest; a pre-release (v1.3.0-rc.1) gets only its own tag.
 # A server then pulls them instead of building: RUNNER_IMAGE / DASHBOARD_IMAGE in .env (README).
+#
+# Runners: RUNS_ON (the self-hosted runners), like validate.yml; unset falls back to GitHub-hosted.
+# The self-hosted runners also run pull-request jobs and keep Docker and tool caches between jobs,
+# so a release is built where earlier branch code ran; accepted to avoid GitHub-hosted minutes.
+# Set RUNS_ON to "ubuntu-latest" for releases built on a fresh VM.
 
 on:
   release:
@@ -20,7 +25,7 @@ concurrency:
 
 jobs:
   tag:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
     outputs:
       owner: ${{ steps.check.outputs.owner }}
     steps:
@@ -45,7 +50,7 @@ jobs:
 
   publish:
     needs: [tag, validate]
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.RUNS_ON || '"ubuntu-latest"') }}
     permissions:
       contents: read
       packages: write
@@ -90,8 +95,8 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           push: true
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+          # No type=gha cache: it fails on the self-hosted runners (with CACHE_SERVER=1 the buildx
+          # container cannot reach the local cache server).
 
       - name: Check the published image
         env:
