@@ -283,13 +283,20 @@ var (
 	reRunning  = regexp.MustCompile(`Running job: (.+?)\s*$`)
 	reFinished = regexp.MustCompile(`Job (.+?) completed with result: (\w+)`)
 	reListen   = regexp.MustCompile(`Listening for Jobs`)
+	// Written by the job-started hook (image/job-started.sh).
+	reJobInfo = regexp.MustCompile(`^ghr-job repo=([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+) run=(\d+) attempt=(\d+) server=(https://[A-Za-z0-9.:-]+) workflow=(.*)$`)
 )
 
 // JobState is what the runner's own log says it is doing.
 type JobState struct {
 	Current     string    `json:"current,omitempty"`
 	CurrentFrom time.Time `json:"currentFrom,omitempty"`
+	Repo        string    `json:"repo,omitempty"`     // repository of the current job (job-started hook)
+	Workflow    string    `json:"workflow,omitempty"` // its workflow
+	RunURL      string    `json:"runUrl,omitempty"`   // its run on GitHub
 	Last        string    `json:"last,omitempty"`
+	LastRepo    string    `json:"lastRepo,omitempty"`
+	LastRunURL  string    `json:"lastRunUrl,omitempty"`
 	LastResult  string    `json:"lastResult,omitempty"`
 	LastAt      time.Time `json:"lastAt,omitempty"`
 	Listening   bool      `json:"listening"`
@@ -302,11 +309,21 @@ func parseJobState(lines []LogLine) JobState {
 		case reRunning.MatchString(l.Text):
 			st.Current = reRunning.FindStringSubmatch(l.Text)[1]
 			st.CurrentFrom = l.Time
+			st.Repo, st.Workflow, st.RunURL = "", "", ""
 			st.Listening = false
+		case reJobInfo.MatchString(l.Text):
+			if st.Current == "" {
+				continue // not inside a job: ignore
+			}
+			m := reJobInfo.FindStringSubmatch(l.Text)
+			st.Repo, st.Workflow = m[1], strings.TrimSpace(m[5])
+			st.RunURL = fmt.Sprintf("%s/%s/actions/runs/%s/attempts/%s", m[4], m[1], m[2], m[3])
 		case reFinished.MatchString(l.Text):
 			m := reFinished.FindStringSubmatch(l.Text)
 			st.Last, st.LastResult, st.LastAt = m[1], m[2], l.Time
+			st.LastRepo, st.LastRunURL = st.Repo, st.RunURL
 			st.Current, st.CurrentFrom = "", time.Time{}
+			st.Repo, st.Workflow, st.RunURL = "", "", ""
 		case reListen.MatchString(l.Text):
 			st.Listening = true
 		}

@@ -102,7 +102,7 @@ jobs:
           test "$(docker image inspect -f '{{ index .Config.Labels "io.gh-runners.image" }}' "$IMAGE")" != ""
           if [[ "$NAME" == gh-runners ]]; then
             docker run --rm --entrypoint sh "$IMAGE" -c \
-              'test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh && python3 /opt/ghr/patch-runner.py check'
+              'test -x /opt/ghr/job-started.sh && test -x /opt/ghr/job-completed.sh && test -x /opt/ghr/job-cleanup.sh && python3 /opt/ghr/patch-runner.py check'
           else
             docker run --rm "$IMAGE" version
           fi
